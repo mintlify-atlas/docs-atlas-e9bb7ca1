@@ -1,0 +1,268 @@
+---
+title: 'Transactions and concurrency'
+description: 'Control transaction boundaries with explicit transactions, handle optimistic concurrency conflicts using DbUpdateConcurrencyException, and understand pessimistic locking.'
+---
+
+## Default transaction behavior
+
+By default, `SaveChanges()` wraps all database operations in a single transaction. If any operation fails, the transaction is rolled back and no changes are persisted. This is controlled by `db.Database.AutoTransactionBehavior`, which defaults to `AutoTransactionBehavior.WhenNeeded`.
+
+```csharp
+// WhenNeeded (default): a transaction is created only when required —
+// for example, when saving multiple rows.
+db.Database.AutoTransactionBehavior = AutoTransactionBehavior.WhenNeeded;
+
+// Always: a transaction is always created, even for single-row saves.
+db.Database.AutoTransactionBehavior = AutoTransactionBehavior.Always;
+
+// Never: no automatic transaction. Use with caution.
+db.Database.AutoTransactionBehavior = AutoTransactionBehavior.Never;
+```
+
+<Warning>
+  Setting `AutoTransactionBehavior` to `Never` means that if `SaveChanges()` partially fails, some rows may already be committed to the database while others were not. Only use this setting if you are managing your own transactions or if you are certain that each save consists of a single atomic operation.
+</Warning>
+
+## Explicit transactions
+
+Use `db.Database.BeginTransactionAsync()` when you need to coordinate multiple `SaveChanges()` calls — or a mix of EF Core and raw SQL — within a single transaction.
+
+<Steps>
+  <Step title="Begin the transaction">
+
+```csharp
+await using var transaction = await db.Database.BeginTransactionAsync();
+```
+
+  </Step>
+  <Step title="Perform operations and save">
+
+```csharp
+db.Add(new Blog { Url = "https://example.com" });
+await db.SaveChangesAsync();
+
+db.Add(new Post { Title = "First post", BlogId = 1 });
+await db.SaveChangesAsync();
+```
+
+  </Step>
+  <Step title="Commit or roll back">
+
+```csharp
+await transaction.CommitAsync();
+// If an exception is thrown before CommitAsync, the transaction
+// is rolled back automatically when the using block exits.
+```
+
+  </Step>
+</Steps>
+
+### Full example with error handling
+
+```csharp
+await using var transaction = await db.Database.BeginTransactionAsync();
+
+try
+{
+    db.Add(new Blog { Url = "https://example.com" });
+    await db.SaveChangesAsync();
+
+    db.Add(new Post { Title = "Hello world", BlogId = 1 });
+    await db.SaveChangesAsync();
+
+    await transaction.CommitAsync();
+}
+catch
+{
+    await transaction.RollbackAsync();
+    throw;
+}
+```
+
+<Tip>
+  You can also use the synchronous `BeginTransaction()`, `CommitTransaction()`, and `RollbackTransaction()` methods on `db.Database` when working in non-async code paths.
+</Tip>
+
+### Transaction savepoints
+
+When `SaveChanges()` is called inside a manually started transaction, EF Core automatically creates a savepoint before executing. If `SaveChanges()` fails, it rolls back to the savepoint rather than rolling back the entire transaction. This behavior is enabled by default and can be turned off:
+
+```csharp
+db.Database.AutoSavepointsEnabled = false;
+```
+
+## Sharing transactions across DbContext instances
+
+You can enlist a second `DbContext` in an existing transaction by passing the `IDbContextTransaction` to `db.Database.UseTransaction()`. This is useful when two context instances must participate in the same atomic operation.
+
+```csharp
+using var context1 = new AppDbContext(options);
+using var context2 = new AppDbContext(options);
+
+await using var transaction = await context1.Database.BeginTransactionAsync();
+
+context1.Add(new Blog { Url = "https://example.com" });
+await context1.SaveChangesAsync();
+
+// Enlist the second context in the same transaction.
+await context2.Database.UseTransactionAsync(transaction.GetDbTransaction());
+
+context2.Add(new Post { Title = "Shared tx post", BlogId = 1 });
+await context2.SaveChangesAsync();
+
+await transaction.CommitAsync();
+```
+
+<Warning>
+  Both context instances must use the same underlying database connection (or at minimum, the same database server and transaction coordinator) for shared transactions to work correctly.
+</Warning>
+
+## Optimistic concurrency
+
+Optimistic concurrency assumes that conflicts are rare. EF Core checks that a row has not been modified by another user between the time it was read and the time `SaveChanges()` runs. If the row was changed, EF Core throws `DbUpdateConcurrencyException`.
+
+### Configuring a concurrency token
+
+Mark a property as a concurrency token using the `[ConcurrencyToken]` data annotation or the fluent API:
+
+<Tabs>
+  <Tab title="Data annotation">
+
+```csharp
+public class Blog
+{
+    public int BlogId { get; set; }
+    public string Url { get; set; }
+
+    [ConcurrencyToken]
+    public byte[] RowVersion { get; set; }
+}
+```
+
+  </Tab>
+  <Tab title="Fluent API">
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<Blog>()
+        .Property(b => b.RowVersion)
+        .IsRowVersion();  // provider-specific; also marks as concurrency token
+}
+```
+
+  </Tab>
+  <Tab title="Fluent API (generic IsConcurrencyToken)">
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<Blog>()
+        .Property(b => b.Timestamp)
+        .IsConcurrencyToken();
+}
+```
+
+  </Tab>
+</Tabs>
+
+When `SaveChanges()` issues an `UPDATE` or `DELETE` for an entity that has a concurrency token, EF Core adds a `WHERE` clause that checks the token value. If zero rows are affected, it throws `DbUpdateConcurrencyException`.
+
+### Handling DbUpdateConcurrencyException with retry logic
+
+```csharp
+var saved = false;
+
+while (!saved)
+{
+    try
+    {
+        // Attempt to save changes.
+        await db.SaveChangesAsync();
+        saved = true;
+    }
+    catch (DbUpdateConcurrencyException ex)
+    {
+        foreach (var entry in ex.Entries)
+        {
+            var proposedValues  = entry.CurrentValues;
+            var databaseValues  = await entry.GetDatabaseValuesAsync();
+
+            if (databaseValues == null)
+            {
+                // The entity was deleted by another user.
+                throw;
+            }
+
+            // Refresh the original values to bypass the next concurrency check.
+            entry.OriginalValues.SetValues(databaseValues);
+        }
+
+        // The while loop retries the save with refreshed original values.
+    }
+}
+```
+
+<Warning>
+  The retry pattern above resolves the conflict by accepting the database values as the new baseline and re-attempting the save with the proposed (in-memory) values. For production systems, decide on a conflict resolution strategy — such as "database wins", "client wins", or merging — before implementing retry logic.
+</Warning>
+
+`DbUpdateConcurrencyException` exposes an `Entries` property (`IReadOnlyList<EntityEntry>`) listing the entities involved in the conflict. Each entry provides:
+- `CurrentValues` — the values your code tried to save.
+- `OriginalValues` — the values that were loaded from the database earlier.
+- `GetDatabaseValuesAsync()` — the current values in the database at the time of the conflict.
+
+## Pessimistic concurrency
+
+EF Core does not have built-in APIs for pessimistic locking (e.g., `SELECT ... FOR UPDATE`). When you need row-level locking, execute raw SQL within an explicit transaction:
+
+```csharp
+await using var transaction = await db.Database.BeginTransactionAsync();
+
+// Acquire a pessimistic lock on the row (SQL Server syntax).
+var blog = await db.Blogs
+    .FromSqlRaw("SELECT * FROM Blogs WITH (UPDLOCK) WHERE BlogId = {0}", blogId)
+    .SingleAsync();
+
+blog.Url = "https://example.com/locked-update";
+await db.SaveChangesAsync();
+
+await transaction.CommitAsync();
+```
+
+<Warning>
+  Pessimistic locking syntax varies across database providers. Always use it inside an explicit transaction and keep the transaction as short as possible to avoid blocking other readers or writers.
+</Warning>
+
+<AccordionGroup>
+  <Accordion title="AutoTransactionBehavior values">
+
+    | Value | Behavior |
+    |---|---|
+    | `WhenNeeded` | A transaction is created automatically when required. Most single SQL statements execute implicitly in a transaction at the database level, so no extra round-trips are added. This is the default. |
+    | `Always` | A transaction is always created, even when not strictly necessary. May add extra database round-trips. |
+    | `Never` | No automatic transaction is created. The database could be left in an inconsistent state if a failure occurs during a multi-statement save. |
+
+  </Accordion>
+  <Accordion title="Using IExecutionStrategy with transactions">
+
+    Some database providers configure an `IExecutionStrategy` with automatic retry on transient failures (for example, `EnableRetryOnFailure()` for SQL Server). When using explicit transactions with a retry-enabled execution strategy, wrap your logic in `strategy.ExecuteAsync()`:
+
+    ```csharp
+    var strategy = db.Database.CreateExecutionStrategy();
+
+    await strategy.ExecuteAsync(async () =>
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync();
+
+        db.Add(new Blog { Url = "https://example.com" });
+        await db.SaveChangesAsync();
+
+        await transaction.CommitAsync();
+    });
+    ```
+
+    Without this wrapper, the retry strategy cannot replay the transaction if a transient failure occurs mid-way.
+
+  </Accordion>
+</AccordionGroup>

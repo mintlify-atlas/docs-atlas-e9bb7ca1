@@ -1,0 +1,305 @@
+---
+title: 'Testing'
+description: 'Test EF Core applications using the in-memory provider, SQLite in-memory mode, and IDbContextFactory for isolated, repeatable unit and integration tests.'
+keywords: ['testing', 'in-memory database', 'UseInMemoryDatabase', 'SQLite', 'IDbContextFactory', 'EnsureCreated', 'unit tests', 'integration tests']
+---
+
+EF Core supports several testing strategies depending on how closely you want tests to reflect production behavior. In-memory providers are fast and easy to set up but do not enforce relational constraints. SQLite in-memory mode is closer to a real relational database while still avoiding external infrastructure.
+
+## Testing strategies overview
+
+| Strategy | Speed | Realism | Notes |
+|---|---|---|---|
+| EF Core in-memory provider | Fast | Low | No SQL, no constraints, no transactions |
+| SQLite in-memory | Fast | Medium | Real SQL, constraints enforced, no server needed |
+| Real database (localdb, Docker) | Slower | High | Best for integration tests |
+
+Choose the strategy that matches the fidelity you need. Most unit tests work well with the in-memory provider or SQLite. Tests that verify migration scripts or database-specific behavior need a real database.
+
+## Using the in-memory provider
+
+The `Microsoft.EntityFrameworkCore.InMemory` package provides an in-memory database for testing. It stores data in memory for the lifetime of the database instance.
+
+<Steps>
+  <Step title="Install the package">
+    ```bash
+    dotnet add package Microsoft.EntityFrameworkCore.InMemory
+    ```
+  </Step>
+  <Step title="Configure the context for testing">
+    Use `UseInMemoryDatabase()` and provide a unique name per test to ensure isolation:
+
+    ```csharp
+    var options = new DbContextOptionsBuilder<AppDbContext>()
+        .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+        .Options;
+
+    using var context = new AppDbContext(options);
+    ```
+  </Step>
+  <Step title="Seed data and run the test">
+    ```csharp
+    context.Products.AddRange(
+        new Product { Id = 1, Name = "Widget", IsActive = true },
+        new Product { Id = 2, Name = "Gadget", IsActive = false });
+    await context.SaveChangesAsync();
+
+    var active = await context.Products
+        .Where(p => p.IsActive)
+        .ToListAsync();
+
+    Assert.Single(active);
+    Assert.Equal("Widget", active[0].Name);
+    ```
+  </Step>
+</Steps>
+
+<Warning>
+  The EF Core in-memory provider does not behave like a real relational database. It does not enforce foreign keys, unique constraints, or check constraints. Queries that rely on database-specific behavior (such as computed columns, raw SQL, or certain aggregate functions) may pass against in-memory but fail against a real database.
+</Warning>
+
+## Using SQLite in-memory mode
+
+SQLite in-memory databases provide a real SQL engine without requiring a server. They are a closer approximation to production SQL behavior than the EF Core in-memory provider.
+
+<Steps>
+  <Step title="Install the packages">
+    ```bash
+    dotnet add package Microsoft.EntityFrameworkCore.Sqlite
+    ```
+  </Step>
+  <Step title="Open a shared in-memory connection">
+    SQLite in-memory databases are destroyed when the connection closes. Keep the connection open for the duration of the test:
+
+    ```csharp
+    var connection = new SqliteConnection("DataSource=:memory:");
+    connection.Open();
+    ```
+  </Step>
+  <Step title="Configure the context to use the connection">
+    ```csharp
+    var options = new DbContextOptionsBuilder<AppDbContext>()
+        .UseSqlite(connection)
+        .Options;
+    ```
+  </Step>
+  <Step title="Create the schema">
+    ```csharp
+    using var context = new AppDbContext(options);
+    await context.Database.EnsureCreatedAsync();
+    ```
+  </Step>
+  <Step title="Run tests and dispose the connection">
+    ```csharp
+    context.Products.Add(new Product { Name = "Widget" });
+    await context.SaveChangesAsync();
+
+    var count = await context.Products.CountAsync();
+    Assert.Equal(1, count);
+
+    // Dispose at teardown
+    connection.Dispose();
+    ```
+  </Step>
+</Steps>
+
+## In-memory vs SQLite — side-by-side
+
+<Tabs>
+  <Tab title="In-memory provider">
+    ```csharp
+    public class ProductServiceTests
+    {
+        private AppDbContext CreateContext()
+        {
+            var options = new DbContextOptionsBuilder<AppDbContext>()
+                .UseInMemoryDatabase(Guid.NewGuid().ToString())
+                .Options;
+
+            var context = new AppDbContext(options);
+            context.Database.EnsureCreated();
+            return context;
+        }
+
+        [Fact]
+        public async Task GetActiveProducts_ReturnsOnlyActiveProducts()
+        {
+            using var context = CreateContext();
+
+            context.Products.AddRange(
+                new Product { Id = 1, Name = "Widget", IsActive = true },
+                new Product { Id = 2, Name = "Gadget", IsActive = false });
+            await context.SaveChangesAsync();
+
+            var service = new ProductService(context);
+            var result = await service.GetActiveProductsAsync();
+
+            Assert.Single(result);
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="SQLite in-memory">
+    ```csharp
+    public class ProductServiceTests : IDisposable
+    {
+        private readonly SqliteConnection _connection;
+        private readonly AppDbContext _context;
+
+        public ProductServiceTests()
+        {
+            _connection = new SqliteConnection("DataSource=:memory:");
+            _connection.Open();
+
+            var options = new DbContextOptionsBuilder<AppDbContext>()
+                .UseSqlite(_connection)
+                .Options;
+
+            _context = new AppDbContext(options);
+            _context.Database.EnsureCreated();
+        }
+
+        [Fact]
+        public async Task GetActiveProducts_ReturnsOnlyActiveProducts()
+        {
+            _context.Products.AddRange(
+                new Product { Id = 1, Name = "Widget", IsActive = true },
+                new Product { Id = 2, Name = "Gadget", IsActive = false });
+            await _context.SaveChangesAsync();
+
+            var service = new ProductService(_context);
+            var result = await service.GetActiveProductsAsync();
+
+            Assert.Single(result);
+        }
+
+        public void Dispose()
+        {
+            _context.Dispose();
+            _connection.Dispose();
+        }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Mocking with IDbContextFactory
+
+If your application code depends on `IDbContextFactory<TContext>`, you can provide a test implementation that creates isolated context instances per call. This avoids coupling your tests to a specific DI setup.
+
+```csharp
+public class TestDbContextFactory : IDbContextFactory<AppDbContext>
+{
+    private readonly DbContextOptions<AppDbContext> _options;
+
+    public TestDbContextFactory()
+    {
+        _options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+
+        // Seed shared data
+        using var context = new AppDbContext(_options);
+        context.Database.EnsureCreated();
+    }
+
+    public AppDbContext CreateDbContext()
+        => new AppDbContext(_options);
+}
+```
+
+Inject `TestDbContextFactory` into your service under test:
+
+```csharp
+var factory = new TestDbContextFactory();
+var service = new ProductService(factory);
+```
+
+<Tip>
+  Using `IDbContextFactory<T>` in production code makes the application easier to test, because the factory interface can be replaced with any implementation during testing.
+</Tip>
+
+## Setting up test data with EnsureCreated
+
+Call `EnsureCreated()` or `EnsureCreatedAsync()` to apply the current model to an empty database. This creates the schema without running migrations and is suited for test databases that are rebuilt per test run.
+
+```csharp
+using var context = new AppDbContext(options);
+await context.Database.EnsureCreatedAsync();
+
+// Add seed data
+context.Products.Add(new Product { Name = "Test product" });
+await context.SaveChangesAsync();
+```
+
+<Note>
+  `EnsureCreated()` does not run migrations. If you need to test migration behavior, use `Migrate()` or `MigrateAsync()` instead.
+</Note>
+
+## Resetting state between tests
+
+Each test should work with a fresh database to prevent shared state from causing failures. Use one of these strategies:
+
+### Unique database name per test
+
+For the in-memory provider, pass a new `Guid` as the database name in each test or test class constructor:
+
+```csharp
+.UseInMemoryDatabase(Guid.NewGuid().ToString())
+```
+
+### Re-create the connection per test
+
+For SQLite in-memory, open a new connection and call `EnsureCreated()` in each test's setup method:
+
+```csharp
+_connection = new SqliteConnection("DataSource=:memory:");
+_connection.Open();
+// ...
+_context.Database.EnsureCreated();
+```
+
+### Use EnsureDeleted before EnsureCreated
+
+If you share a named database across tests, delete and recreate it in setup:
+
+```csharp
+context.Database.EnsureDeleted();
+context.Database.EnsureCreated();
+```
+
+<Warning>
+  Sharing a named in-memory database across tests without resetting it will cause tests to interfere with each other. Always use a unique database name or reset state explicitly.
+</Warning>
+
+## Advanced: using a shared fixture
+
+For test classes with many tests that share the same seed data, create the context once in a shared fixture and reset between tests using `EnsureDeleted()` and `EnsureCreated()`:
+
+```csharp
+public class DatabaseFixture : IDisposable
+{
+    public DbContextOptions<AppDbContext> Options { get; }
+
+    public DatabaseFixture()
+    {
+        Options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase("SharedTestDb")
+            .Options;
+
+        using var context = new AppDbContext(Options);
+        context.Database.EnsureCreated();
+        SeedData(context);
+    }
+
+    private static void SeedData(AppDbContext context)
+    {
+        context.Products.AddRange(
+            new Product { Id = 1, Name = "Widget", IsActive = true },
+            new Product { Id = 2, Name = "Gadget", IsActive = true });
+        context.SaveChanges();
+    }
+
+    public void Dispose() { }
+}
+```

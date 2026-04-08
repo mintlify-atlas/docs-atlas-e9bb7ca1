@@ -1,0 +1,206 @@
+---
+title: 'Value conversions'
+description: 'Convert property values between the CLR type used in your entity class and the type stored in the database using value converters and comparers.'
+---
+
+Value conversions allow a property value to be converted from one type to another when reading from or writing to the database. For example, you can store an enum as a string, serialize an object as JSON, or encrypt a string before it is persisted.
+
+## Built-in converters
+
+EF Core includes a set of built-in converters in the `Microsoft.EntityFrameworkCore.Storage.ValueConversion` namespace. Common examples include:
+
+| Converter | Converts |
+|-----------|---------|
+| `EnumToStringConverter<TEnum>` | Enum value ↔ its string name |
+| `EnumToNumberConverter<TEnum, TNumber>` | Enum value ↔ its underlying numeric type |
+| `BoolToZeroOneConverter<TProvider>` | `bool` ↔ `0`/`1` of any numeric type |
+| `BoolToStringConverter` | `bool` ↔ a custom pair of strings |
+| `DateTimeToStringConverter` | `DateTime` ↔ ISO 8601 string |
+| `TimeSpanToStringConverter` | `TimeSpan` ↔ string |
+| `TimeSpanToTicksConverter` | `TimeSpan` ↔ `long` ticks |
+| `GuidToStringConverter` | `Guid` ↔ string |
+| `GuidToBytesConverter` | `Guid` ↔ `byte[]` |
+| `BytesToStringConverter` | `byte[]` ↔ Base64 string |
+
+### Enum to string
+
+The most common built-in conversion stores enum values as their string names rather than as integers:
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<Post>()
+        .Property(p => p.Status)
+        .HasConversion<string>();
+}
+```
+
+Passing the target type directly to `HasConversion<T>()` with a primitive type (such as `string` or `int`) instructs EF Core to use the appropriate built-in converter automatically.
+
+```csharp
+public enum PostStatus
+{
+    Draft,
+    Published,
+    Archived
+}
+```
+
+This stores `"Draft"`, `"Published"`, or `"Archived"` in the database column instead of `0`, `1`, or `2`.
+
+## Custom value converters
+
+Create a `ValueConverter<TModel, TProvider>` when the built-in converters do not cover your use case. Provide two lambda expressions: one that converts from the model type to the provider (database) type, and one that converts back.
+
+```csharp
+var converter = new ValueConverter<Money, decimal>(
+    money => money.Amount,
+    value => new Money(value)
+);
+```
+
+Apply it to a property using `HasConversion`:
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<Order>()
+        .Property(o => o.Total)
+        .HasConversion(converter);
+}
+```
+
+### Subclassing `ValueConverter<TModel, TProvider>`
+
+For reusable converters, subclass `ValueConverter<TModel, TProvider>` and pass the expressions to the base constructor:
+
+```csharp
+public class MoneyConverter : ValueConverter<Money, decimal>
+{
+    public MoneyConverter()
+        : base(
+            money => money.Amount,
+            value => new Money(value))
+    {
+    }
+}
+```
+
+Apply by type:
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<Order>()
+        .Property(o => o.Total)
+        .HasConversion<MoneyConverter>();
+}
+```
+
+## Configuring conversions
+
+There are several overloads of `HasConversion` available on `PropertyBuilder`.
+
+<CodeGroup>
+
+```csharp By target type
+// EF Core selects a built-in converter for the target type
+modelBuilder.Entity<Post>()
+    .Property(p => p.Status)
+    .HasConversion<string>();
+```
+
+```csharp By converter instance
+var converter = new ValueConverter<Money, decimal>(
+    m => m.Amount,
+    v => new Money(v));
+
+modelBuilder.Entity<Order>()
+    .Property(o => o.Total)
+    .HasConversion(converter);
+```
+
+```csharp By converter type
+// Uses a parameterless constructor on MoneyConverter
+modelBuilder.Entity<Order>()
+    .Property(o => o.Total)
+    .HasConversion<MoneyConverter>();
+```
+
+```csharp With a value comparer
+var converter = new ValueConverter<Money, decimal>(
+    m => m.Amount,
+    v => new Money(v));
+
+var comparer = new ValueComparer<Money>(
+    (a, b) => a.Amount == b.Amount,
+    m => m.Amount.GetHashCode(),
+    m => new Money(m.Amount));
+
+modelBuilder.Entity<Order>()
+    .Property(o => o.Total)
+    .HasConversion(converter, comparer);
+```
+
+</CodeGroup>
+
+<Tip>
+  When you call `HasConversion<string>()` on an enum property, EF Core automatically uses `EnumToStringConverter<TEnum>`. For most enum-to-string scenarios you do not need to instantiate the converter yourself.
+</Tip>
+
+## Value comparers
+
+By default, EF Core compares property values using the standard equality semantics of the CLR type. This works correctly for value types and strings, but not for mutable types such as arrays or custom objects.
+
+When a property uses a value converter whose model type does not have reliable equality semantics (for example, a `byte[]` or a custom class), you should provide a `ValueComparer<T>` so that EF Core correctly detects changes and takes snapshots.
+
+`ValueComparer<T>` accepts three lambda expressions:
+
+1. **Equals** — determines whether two values are equal.
+2. **GetHashCode** — returns a hash code for a value.
+3. **Snapshot** — creates a deep copy of a value for change-detection purposes.
+
+```csharp
+var comparer = new ValueComparer<int[]>(
+    (a, b) => a.SequenceEqual(b),
+    v => v.Aggregate(0, (acc, e) => HashCode.Combine(acc, e.GetHashCode())),
+    v => v.ToArray());
+```
+
+Apply the comparer alongside a conversion:
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<Foo>()
+        .Property(f => f.Data)
+        .HasConversion(
+            v => string.Join(",", v),
+            v => v.Split(",", StringSplitOptions.RemoveEmptyEntries)
+                  .Select(int.Parse)
+                  .ToArray(),
+            comparer);
+}
+```
+
+You can also associate a comparer with a converter type directly using the generic overload:
+
+```csharp
+modelBuilder.Entity<Order>()
+    .Property(o => o.Total)
+    .HasConversion<MoneyConverter, MoneyComparer>();
+```
+
+<Accordion title="Provider value comparers">
+  In addition to a comparer for the model-side value, you can supply a separate comparer for the provider (database) side using the `providerComparer` parameter or the three-argument generic overload `HasConversion<TConversion, TComparer, TProviderComparer>()`. This is useful when the provider type itself is a reference type (for example, `byte[]` or `string`) that needs custom equality or snapshotting.
+
+  ```csharp
+  modelBuilder.Entity<Order>()
+      .Property(o => o.Total)
+      .HasConversion<MoneyConverter, MoneyComparer, DecimalComparer>();
+  ```
+</Accordion>
+
+<Note>
+  Value converters do not translate to LINQ queries automatically. If you filter or sort by a converted property in a LINQ query, EF Core must evaluate that part of the query on the client side unless the database provider is aware of the conversion. Design your converters and queries accordingly.
+</Note>

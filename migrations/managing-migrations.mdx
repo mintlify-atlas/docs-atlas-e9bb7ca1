@@ -1,0 +1,216 @@
+---
+title: 'Managing migrations'
+description: 'How to create, review, edit, remove, list, and customize EF Core migrations, including squashing and custom migration operations.'
+keywords: ['ef core', 'migrations', 'add migration', 'remove migration', 'squash migrations', 'migration operations', 'dotnet ef']
+---
+
+This page covers the full lifecycle of managing migrations: scaffolding them, reviewing what gets generated, making edits, removing them when needed, and more advanced scenarios like squashing and custom operations.
+
+## Creating a migration
+
+Run the following command from the directory that contains your project file:
+
+```bash
+dotnet ef migrations add <MigrationName>
+```
+
+Use a descriptive name that reflects what the migration does—for example, `AddBlogDescription` or `CreateOrdersTable`. EF Core uses the name as-is in the generated class and file names.
+
+<Tip>
+If you have multiple `DbContext` types in one project, specify which context to use with `--context`:
+
+```bash
+dotnet ef migrations add AddBlogDescription --context BloggingContext
+```
+</Tip>
+
+## What gets generated
+
+After running `dotnet ef migrations add`, three files are created or updated inside a `Migrations` folder at your project root:
+
+```
+Migrations/
+├── 20240315120000_AddBlogDescription.cs       # Migration class
+├── 20240315120000_AddBlogDescription.Designer.cs  # Metadata/snapshot data
+└── BloggingContextModelSnapshot.cs             # Current model snapshot
+```
+
+**Migration class** (`<Timestamp>_<Name>.cs`) — contains the `Up` and `Down` methods that describe what schema changes to apply and how to reverse them.
+
+**Designer file** (`<Timestamp>_<Name>.Designer.cs`) — stores the model state at the time the migration was created. EF Core uses this to reconstruct model state when generating SQL for older migrations.
+
+**Model snapshot** (`<ContextName>ModelSnapshot.cs`) — the running record of the full model. EF Core diffs your current model against this snapshot when you add the next migration.
+
+### Example migration file
+
+```csharp
+public partial class AddBlogDescription : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.AddColumn<string>(
+            name: "Description",
+            table: "Blogs",
+            type: "nvarchar(max)",
+            nullable: true);
+    }
+
+    protected override void Down(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.DropColumn(
+            name: "Description",
+            table: "Blogs");
+    }
+}
+```
+
+### Common MigrationBuilder operations
+
+The `MigrationBuilder` class provides methods that map to the full set of DDL operations. Commonly used ones include:
+
+| Method | Description |
+|---|---|
+| `CreateTable` | Creates a new table |
+| `DropTable` | Drops an existing table |
+| `AddColumn<T>` | Adds a column to a table |
+| `DropColumn` | Drops a column |
+| `AlterColumn<T>` | Changes a column's definition |
+| `RenameColumn` | Renames a column |
+| `RenameTable` | Renames a table |
+| `CreateIndex` | Creates an index |
+| `DropIndex` | Drops an index |
+| `AddForeignKey` | Adds a foreign key constraint |
+| `DropForeignKey` | Drops a foreign key constraint |
+| `AddPrimaryKey` | Adds a primary key |
+| `InsertData` | Seeds rows into a table |
+| `UpdateData` | Updates existing seed data rows |
+| `DeleteData` | Removes seed data rows |
+| `Sql` | Executes arbitrary SQL |
+
+A `CreateTable` example with a primary key and foreign key:
+
+```csharp
+migrationBuilder.CreateTable(
+    name: "Posts",
+    columns: table => new
+    {
+        Id = table.Column<int>(type: "int", nullable: false)
+            .Annotation("SqlServer:Identity", "1, 1"),
+        Title = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+        BlogId = table.Column<int>(type: "int", nullable: false)
+    },
+    constraints: table =>
+    {
+        table.PrimaryKey("PK_Posts", x => x.Id);
+        table.ForeignKey(
+            name: "FK_Posts_Blogs_BlogId",
+            column: x => x.BlogId,
+            principalTable: "Blogs",
+            principalColumn: "Id",
+            onDelete: ReferentialAction.Cascade);
+    });
+```
+
+## Reviewing and editing migration code
+
+EF Core scaffolds migrations based on a diff between the model snapshot and your current model, but the scaffolder does not always produce exactly what you need. You should review the generated `Up` and `Down` methods before applying a migration.
+
+Common reasons to edit a generated migration:
+
+- Adding a `Sql` call to migrate existing data before or after a schema change (e.g. splitting a column into two).
+- Supplying a `defaultValue` on a new non-nullable column so existing rows get a valid value.
+- Adjusting generated index or constraint names to match naming conventions.
+- Removing an operation the scaffolder included by mistake.
+
+<Warning>
+If you edit a migration that has already been applied to any environment, you cannot re-apply it. Edits should be made before the migration is applied anywhere, or handled through a new migration.
+</Warning>
+
+## Removing the last migration
+
+If you have not yet applied a migration to a database, you can remove it:
+
+```bash
+dotnet ef migrations remove
+```
+
+This deletes the most recently added migration file and its designer file, and reverts the model snapshot to its previous state. The command will fail if the migration has already been applied. Roll it back first with `dotnet ef database update <PreviousMigrationName>`.
+
+## Listing migrations
+
+To see all migrations and their applied status:
+
+```bash
+dotnet ef migrations list
+```
+
+The output shows each migration name with a `(Pending)` marker for any that have not yet been applied to the target database.
+
+## Squashing migrations
+
+As a project matures, the `Migrations` folder can accumulate dozens or hundreds of migration files. You can squash them into a single baseline migration by:
+
+1. Ensuring all target databases are up to date.
+2. Deleting all existing migration files and the model snapshot.
+3. Creating a single new migration with `dotnet ef migrations add InitialCreate`. EF Core will scaffold it from the current model as if starting from scratch.
+4. Adding a guard in `Up` that skips execution if the schema already exists, or using an idempotent script when deploying to existing databases.
+
+<Note>
+After squashing, any database that still has rows in `__EFMigrationsHistory` from the old migrations will not automatically recognize the new migration as already applied. You may need to insert a row manually or use an idempotent deployment script. See [Applying migrations](/migrations/applying-migrations) for details on idempotent scripts.
+</Note>
+
+## Custom migration operations
+
+When you need to perform something not covered by the built-in `MigrationBuilder` methods, you can call `migrationBuilder.Sql` directly:
+
+```csharp
+protected override void Up(MigrationBuilder migrationBuilder)
+{
+    migrationBuilder.Sql("CREATE FULLTEXT INDEX ON Posts(Content)");
+}
+
+protected override void Down(MigrationBuilder migrationBuilder)
+{
+    migrationBuilder.Sql("DROP FULLTEXT INDEX ON Posts");
+}
+```
+
+For reusable operations, you can define extension methods on `MigrationBuilder`:
+
+```csharp
+public static class MigrationBuilderExtensions
+{
+    public static void CreateAuditTrigger(
+        this MigrationBuilder migrationBuilder,
+        string tableName)
+    {
+        migrationBuilder.Sql($@"
+            CREATE TRIGGER TR_{tableName}_Audit
+            ON {tableName} AFTER INSERT, UPDATE, DELETE
+            AS BEGIN
+                -- trigger body
+            END");
+    }
+}
+```
+
+Then call it from any migration:
+
+```csharp
+protected override void Up(MigrationBuilder migrationBuilder)
+{
+    migrationBuilder.CreateAuditTrigger("Orders");
+}
+```
+
+You can also use the `ActiveProvider` property on `MigrationBuilder` to write provider-conditional migration code:
+
+```csharp
+protected override void Up(MigrationBuilder migrationBuilder)
+{
+    if (migrationBuilder.ActiveProvider == "Microsoft.EntityFrameworkCore.SqlServer")
+    {
+        migrationBuilder.Sql("ALTER TABLE Blogs REBUILD WITH (DATA_COMPRESSION = PAGE)");
+    }
+}
+```

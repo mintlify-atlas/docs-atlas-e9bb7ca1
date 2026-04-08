@@ -1,0 +1,246 @@
+---
+title: 'Keys and indexes'
+description: 'Configure primary keys, alternate keys, and database indexes on entity types using data annotations or the Fluent API.'
+---
+
+## Primary keys
+
+Every entity type in EF Core must have a primary key. The primary key uniquely identifies each instance of the entity type in the database.
+
+### By convention
+
+EF Core recognizes a property as the primary key when it is named `Id` or `<TypeName>Id` (case-insensitive):
+
+```csharp
+public class Blog
+{
+    public int Id { get; set; }        // recognized as primary key
+    public string Url { get; set; }
+}
+
+public class Post
+{
+    public int PostId { get; set; }    // recognized as primary key
+    public string Title { get; set; }
+}
+```
+
+### Explicit configuration
+
+<Tabs>
+  <Tab title="Data annotations">
+    Use `[Key]` to designate any property as the primary key when it does not follow naming conventions:
+
+    ```csharp
+    public class Category
+    {
+        [Key]
+        public string Slug { get; set; }
+
+        public string Name { get; set; }
+    }
+    ```
+  </Tab>
+  <Tab title="Fluent API">
+    Use `HasKey()` to specify the primary key property:
+
+    ```csharp
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Category>()
+            .HasKey(c => c.Slug);
+    }
+    ```
+  </Tab>
+</Tabs>
+
+### Composite primary keys
+
+Composite keys (made up of more than one property) can only be configured using the Fluent API. The `[Key]` attribute does not support composite keys.
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<OrderItem>()
+        .HasKey(oi => new { oi.OrderId, oi.ProductId });
+}
+```
+
+<Note>
+  Composite primary keys cannot be configured using data annotations. You must use the Fluent API with an anonymous type expression.
+</Note>
+
+### Keyless entity types
+
+An entity type can be configured to have no primary key. This is useful for mapping to database views or raw SQL queries that do not represent identifiable rows.
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<BlogSummary>()
+        .HasNoKey();
+}
+```
+
+Keyless entity types are read-only — EF Core never tracks or persists them.
+
+## Alternate keys
+
+An alternate key is a unique constraint on one or more properties other than the primary key. Alternate keys can be used as the target of a foreign key relationship.
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    // Single-property alternate key
+    modelBuilder.Entity<Blog>()
+        .HasAlternateKey(b => b.Slug);
+
+    // Composite alternate key
+    modelBuilder.Entity<Post>()
+        .HasAlternateKey(p => new { p.BlogId, p.Slug });
+}
+```
+
+<Warning>
+  Alternate keys force the constrained properties to be read-only after the entity is first saved. If you only need uniqueness without read-only enforcement, use a unique index instead.
+</Warning>
+
+## Indexes
+
+Indexes improve query performance for columns that are frequently searched or sorted. EF Core creates an index automatically for foreign key properties. You can define additional indexes on any property or combination of properties.
+
+<Tabs>
+  <Tab title="Data annotations">
+    Use `[Index]` on the entity class to define an index:
+
+    ```csharp
+    [Index(nameof(Url))]
+    public class Blog
+    {
+        public int Id { get; set; }
+        public string Url { get; set; }
+    }
+    ```
+
+    The `[Index]` attribute is applied to the class, not to a property. Specify property names as strings using `nameof`.
+  </Tab>
+  <Tab title="Fluent API">
+    Use `HasIndex()` to define an index:
+
+    ```csharp
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Blog>()
+            .HasIndex(b => b.Url);
+    }
+    ```
+  </Tab>
+</Tabs>
+
+### Unique indexes
+
+A unique index ensures that no two rows have the same value for the indexed column(s).
+
+<Tabs>
+  <Tab title="Data annotations">
+    ```csharp
+    [Index(nameof(Url), IsUnique = true)]
+    public class Blog
+    {
+        public int Id { get; set; }
+        public string Url { get; set; }
+    }
+    ```
+  </Tab>
+  <Tab title="Fluent API">
+    ```csharp
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Blog>()
+            .HasIndex(b => b.Url)
+            .IsUnique();
+    }
+    ```
+  </Tab>
+</Tabs>
+
+### Composite indexes
+
+A composite index covers multiple columns. The order of properties matters for query performance.
+
+<Tabs>
+  <Tab title="Data annotations">
+    ```csharp
+    [Index(nameof(FirstName), nameof(LastName))]
+    public class Person
+    {
+        public int Id { get; set; }
+        public string FirstName { get; set; }
+        public string LastName { get; set; }
+    }
+    ```
+  </Tab>
+  <Tab title="Fluent API">
+    ```csharp
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Person>()
+            .HasIndex(p => new { p.FirstName, p.LastName });
+    }
+    ```
+  </Tab>
+</Tabs>
+
+### Named indexes
+
+You can assign a name to an index to make it easier to identify in the database and in migrations.
+
+<Tabs>
+  <Tab title="Data annotations">
+    ```csharp
+    [Index(nameof(Url), Name = "IX_Blog_Url")]
+    public class Blog
+    {
+        public int Id { get; set; }
+        public string Url { get; set; }
+    }
+    ```
+  </Tab>
+  <Tab title="Fluent API">
+    ```csharp
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Blog>()
+            .HasIndex(b => b.Url, "IX_Blog_Url");
+    }
+    ```
+  </Tab>
+</Tabs>
+
+### Index sort order
+
+You can control whether individual columns in a composite index are sorted ascending or descending using `IsDescending`:
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<Post>()
+        .HasIndex(p => new { p.PublishedOn, p.Title })
+        .IsDescending(true, false);   // PublishedOn DESC, Title ASC
+}
+```
+
+<Accordion title="Index filter expressions">
+  Some databases support filtered (partial) indexes — indexes that only cover a subset of rows. EF Core exposes this through database-provider-specific extensions. For example, with SQL Server or SQLite you can use `HasFilter`:
+
+  ```csharp
+  protected override void OnModelCreating(ModelBuilder modelBuilder)
+  {
+      modelBuilder.Entity<Post>()
+          .HasIndex(p => p.Url)
+          .HasFilter("[Url] IS NOT NULL");
+  }
+  ```
+
+  The filter expression is a raw SQL fragment that is passed directly to the database. Its syntax is database-specific.
+</Accordion>

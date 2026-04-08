@@ -1,0 +1,329 @@
+---
+title: 'Relationships'
+description: 'Configure one-to-many, one-to-one, and many-to-many relationships between entity types using navigation properties and the Fluent API.'
+---
+
+A relationship defines how two entity types relate to each other. In EF Core, relationships are represented by navigation properties and are backed by foreign keys in the database.
+
+EF Core discovers relationships by convention when navigation properties are present. You can also configure them explicitly using the Fluent API.
+
+## One-to-many relationships
+
+A one-to-many relationship means one principal entity is associated with zero or more dependent entities.
+
+<Tabs>
+  <Tab title="By convention">
+    EF Core detects the relationship automatically from navigation properties and a conventional foreign key property.
+
+    ```csharp
+    public class Blog
+    {
+        public int Id { get; set; }
+        public string Url { get; set; }
+
+        // Collection navigation
+        public List<Post> Posts { get; set; } = new();
+    }
+
+    public class Post
+    {
+        public int Id { get; set; }
+        public string Title { get; set; }
+
+        // Foreign key (by convention: <NavigationName>Id)
+        public int BlogId { get; set; }
+
+        // Reference navigation
+        public Blog Blog { get; set; }
+    }
+    ```
+  </Tab>
+  <Tab title="Fluent API">
+    Use `HasMany` and `WithOne` to configure the relationship explicitly.
+
+    ```csharp
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Blog>()
+            .HasMany(b => b.Posts)
+            .WithOne(p => p.Blog)
+            .HasForeignKey(p => p.BlogId);
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## One-to-one relationships
+
+A one-to-one relationship means one principal entity is associated with at most one dependent entity.
+
+<Tabs>
+  <Tab title="By convention">
+    EF Core infers a one-to-one relationship when both sides have a reference navigation (not a collection) pointing to each other.
+
+    ```csharp
+    public class Author
+    {
+        public int Id { get; set; }
+        public string Name { get; set; }
+
+        public AuthorBiography Biography { get; set; }
+    }
+
+    public class AuthorBiography
+    {
+        public int Id { get; set; }
+        public string Content { get; set; }
+
+        public int AuthorId { get; set; }
+        public Author Author { get; set; }
+    }
+    ```
+  </Tab>
+  <Tab title="Fluent API">
+    Use `HasOne` and `WithOne`. For one-to-one relationships, you must explicitly specify which entity holds the foreign key using `HasForeignKey<T>`.
+
+    ```csharp
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Author>()
+            .HasOne(a => a.Biography)
+            .WithOne(b => b.Author)
+            .HasForeignKey<AuthorBiography>(b => b.AuthorId);
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Many-to-many relationships
+
+A many-to-many relationship means many entities on each side of the relationship can be associated with many on the other side.
+
+### Without an explicit join entity
+
+EF Core can automatically create and manage a hidden join table.
+
+<Tabs>
+  <Tab title="By convention">
+    Declare collection navigations on both entities pointing to each other:
+
+    ```csharp
+    public class Post
+    {
+        public int Id { get; set; }
+        public string Title { get; set; }
+
+        public List<Tag> Tags { get; set; } = new();
+    }
+
+    public class Tag
+    {
+        public int Id { get; set; }
+        public string Name { get; set; }
+
+        public List<Post> Posts { get; set; } = new();
+    }
+    ```
+
+    EF Core creates a `PostTag` join table with `PostsId` and `TagsId` columns automatically.
+  </Tab>
+  <Tab title="Fluent API">
+    ```csharp
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Post>()
+            .HasMany(p => p.Tags)
+            .WithMany(t => t.Posts);
+    }
+    ```
+  </Tab>
+</Tabs>
+
+### With an explicit join entity
+
+Use an explicit join entity when you need to store additional data on the relationship (such as a timestamp or a payload column).
+
+```csharp
+public class Post
+{
+    public int Id { get; set; }
+    public string Title { get; set; }
+
+    public List<PostTag> PostTags { get; set; } = new();
+}
+
+public class Tag
+{
+    public int Id { get; set; }
+    public string Name { get; set; }
+
+    public List<PostTag> PostTags { get; set; } = new();
+}
+
+public class PostTag
+{
+    public int PostId { get; set; }
+    public Post Post { get; set; }
+
+    public int TagId { get; set; }
+    public Tag Tag { get; set; }
+
+    public DateTime AddedOn { get; set; }
+}
+```
+
+Configure using `UsingEntity`:
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<Post>()
+        .HasMany(p => p.Tags)
+        .WithMany(t => t.Posts)
+        .UsingEntity<PostTag>(
+            j => j.HasOne(pt => pt.Tag).WithMany(t => t.PostTags).HasForeignKey(pt => pt.TagId),
+            j => j.HasOne(pt => pt.Post).WithMany(p => p.PostTags).HasForeignKey(pt => pt.PostId)
+        );
+}
+```
+
+<Note>
+  When you declare navigations directly on the join entity (`List<PostTag>` instead of `List<Tag>`), EF Core treats the relationship as two one-to-many relationships through the join entity, giving you full control over the join table configuration.
+</Note>
+
+## Required vs optional relationships
+
+A **required** relationship means the dependent entity must always refer to a valid principal entity — the foreign key cannot be `null`. A **optional** relationship allows the foreign key to be `null`.
+
+EF Core determines whether a relationship is required based on whether the foreign key property is nullable.
+
+<Tabs>
+  <Tab title="By convention">
+    A non-nullable foreign key creates a required relationship:
+
+    ```csharp
+    public class Post
+    {
+        public int BlogId { get; set; }    // non-nullable → required
+        public Blog Blog { get; set; }
+    }
+    ```
+
+    A nullable foreign key creates an optional relationship:
+
+    ```csharp
+    public class Post
+    {
+        public int? BlogId { get; set; }   // nullable → optional
+        public Blog Blog { get; set; }
+    }
+    ```
+  </Tab>
+  <Tab title="Fluent API">
+    Use `IsRequired()` to explicitly mark a relationship as required or optional:
+
+    ```csharp
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Blog>()
+            .HasMany(b => b.Posts)
+            .WithOne(p => p.Blog)
+            .HasForeignKey(p => p.BlogId)
+            .IsRequired();
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Cascade delete
+
+The `DeleteBehavior` enum controls how a delete operation on a principal entity affects its dependent entities.
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<Blog>()
+        .HasMany(b => b.Posts)
+        .WithOne(p => p.Blog)
+        .OnDelete(DeleteBehavior.Cascade);
+}
+```
+
+| Value | Description |
+|-------|-------------|
+| `Cascade` | Dependent entities are automatically deleted. Creates a cascading `DELETE` constraint in the database. **Default for required relationships.** |
+| `ClientCascade` | Dependent entities are deleted by EF Core in memory, but no cascading constraint is created in the database. |
+| `SetNull` | Foreign key properties are set to `null`. Creates a `SET NULL` constraint in the database. |
+| `ClientSetNull` | Foreign key properties are set to `null` by EF Core in memory. No specific constraint is created. **Default for optional relationships.** |
+| `Restrict` | Creates a `RESTRICT` foreign key constraint in the database. EF Core does not automatically handle the dependent. |
+| `NoAction` | Creates a `NO ACTION` foreign key constraint in the database. |
+| `ClientNoAction` | No change is made by EF Core and no cascading constraint is created in the database. |
+| `SetDefault` | Foreign key properties are set to their default values. Creates a `SET DEFAULT` constraint in the database. |
+| `ClientSetDefault` | Foreign key properties are set to their sentinel values by EF Core. No database constraint is created. |
+
+<Warning>
+  Using `Cascade` or `ClientCascade` will automatically delete dependent entities when a principal is deleted. Ensure this is the intended behavior before enabling it. On SQL Server, cascading deletes with multiple cascade paths are not supported.
+</Warning>
+
+## Fluent API reference
+
+The full relationship configuration chain uses the following methods:
+
+<AccordionGroup>
+  <Accordion title="HasOne / HasMany">
+    Start configuration on an entity type and declare the navigation from that side:
+
+    ```csharp
+    // Start from the "one" side (principal)
+    modelBuilder.Entity<Blog>()
+        .HasMany(b => b.Posts)   // Blog has many Posts
+        ...
+
+    // Start from the "many" side (dependent)
+    modelBuilder.Entity<Post>()
+        .HasOne(p => p.Blog)     // Post has one Blog
+        ...
+    ```
+  </Accordion>
+  <Accordion title="WithOne / WithMany">
+    Complete the relationship declaration by specifying the inverse navigation:
+
+    ```csharp
+    modelBuilder.Entity<Blog>()
+        .HasMany(b => b.Posts)
+        .WithOne(p => p.Blog);     // inverse navigation on Post
+
+    modelBuilder.Entity<Author>()
+        .HasOne(a => a.Biography)
+        .WithOne(b => b.Author);   // inverse navigation on AuthorBiography
+    ```
+  </Accordion>
+  <Accordion title="HasForeignKey">
+    Explicitly specify the foreign key property or properties:
+
+    ```csharp
+    // One-to-many: specify on dependent
+    modelBuilder.Entity<Blog>()
+        .HasMany(b => b.Posts)
+        .WithOne(p => p.Blog)
+        .HasForeignKey(p => p.BlogId);
+
+    // One-to-one: specify which entity owns the FK
+    modelBuilder.Entity<Author>()
+        .HasOne(a => a.Biography)
+        .WithOne(b => b.Author)
+        .HasForeignKey<AuthorBiography>(b => b.AuthorId);
+    ```
+  </Accordion>
+  <Accordion title="HasPrincipalKey">
+    Target an alternate key instead of the primary key:
+
+    ```csharp
+    modelBuilder.Entity<Blog>()
+        .HasMany(b => b.Posts)
+        .WithOne(p => p.Blog)
+        .HasPrincipalKey(b => b.Slug)
+        .HasForeignKey(p => p.BlogSlug);
+    ```
+  </Accordion>
+</AccordionGroup>

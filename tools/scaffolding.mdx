@@ -1,0 +1,219 @@
+---
+title: 'Database scaffolding'
+description: 'How to reverse-engineer a DbContext and entity classes from an existing database using dotnet ef dbcontext scaffold, including all options for customizing generated code.'
+keywords: ['ef core', 'scaffolding', 'reverse engineering', 'dbcontext scaffold', 'dotnet ef', 'database first']
+---
+
+Database scaffolding (also called reverse engineering) generates a `DbContext` class and entity type classes from an existing database schema. This is the starting point for a database-first workflow: you point EF Core at a live database, and it produces ready-to-use C# model code.
+
+## Prerequisites
+
+<Steps>
+  <Step title="Install the dotnet-ef tool">
+    ```bash
+    dotnet tool install --global dotnet-ef
+    ```
+  </Step>
+  <Step title="Add the design package">
+    The project that will contain the scaffolded code must reference `Microsoft.EntityFrameworkCore.Design`:
+
+    ```bash
+    dotnet add package Microsoft.EntityFrameworkCore.Design
+    ```
+  </Step>
+  <Step title="Add a database provider">
+    Install the EF Core provider for your database. For example, for SQL Server:
+
+    ```bash
+    dotnet add package Microsoft.EntityFrameworkCore.SqlServer
+    ```
+
+    Common providers:
+
+    | Database | Provider package |
+    |---|---|
+    | SQL Server / Azure SQL | `Microsoft.EntityFrameworkCore.SqlServer` |
+    | SQLite | `Microsoft.EntityFrameworkCore.Sqlite` |
+    | PostgreSQL | `Npgsql.EntityFrameworkCore.PostgreSQL` |
+    | MySQL | `Pomelo.EntityFrameworkCore.MySql` |
+  </Step>
+</Steps>
+
+## Basic usage
+
+```bash
+dotnet ef dbcontext scaffold "<CONNECTION_STRING>" <PROVIDER>
+```
+
+**Example — SQL Server:**
+
+```bash
+dotnet ef dbcontext scaffold \
+  "Server=.;Database=Blogging;Trusted_Connection=True;" \
+  Microsoft.EntityFrameworkCore.SqlServer
+```
+
+This generates one entity class per table and a `DbContext` subclass in the project root. The `DbContext` includes a `DbSet<T>` property for each entity and a hard-coded connection string in `OnConfiguring`.
+
+<Warning>
+The scaffolded `OnConfiguring` method contains the literal connection string you supplied, including any credentials. Move the connection string to user secrets, environment variables, or configuration before committing the file to source control. Use `--no-onconfiguring` to omit `OnConfiguring` entirely.
+</Warning>
+
+## What gets generated
+
+Running `dotnet ef dbcontext scaffold` produces two categories of files:
+
+**Entity classes** — one `.cs` file per scaffolded table or view. Each class contains:
+
+- A property for every column, typed to the closest C# equivalent.
+- Navigation properties for foreign key relationships.
+- By default, relationships and column constraints are configured via the Fluent API in `OnModelCreating`. Use `--data-annotations` to use attributes instead where possible.
+
+**`DbContext` subclass** — a single `.cs` file that contains:
+
+- A `DbSet<T>` property for each entity.
+- An `OnModelCreating` override with all Fluent API configuration.
+- An `OnConfiguring` override with the scaffolded connection string (omitted when `--no-onconfiguring` is used).
+
+**Example entity class:**
+
+```csharp
+public partial class Post
+{
+    public int PostId { get; set; }
+    public string Title { get; set; } = null!;
+    public string? Content { get; set; }
+    public int BlogId { get; set; }
+
+    public virtual Blog Blog { get; set; } = null!;
+}
+```
+
+**Example `DbContext`:**
+
+```csharp
+public partial class BloggingContext : DbContext
+{
+    public DbSet<Blog> Blogs { get; set; }
+    public DbSet<Post> Posts { get; set; }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Post>(entity =>
+        {
+            entity.HasOne(d => d.Blog)
+                .WithMany(p => p.Posts)
+                .HasForeignKey(d => d.BlogId);
+        });
+    }
+}
+```
+
+<Note>
+All generated classes are declared as `partial`. This lets you add properties, methods, and configuration in separate files that won't be overwritten when you re-scaffold.
+</Note>
+
+## Common options
+
+```bash
+dotnet ef dbcontext scaffold "<CONNECTION_STRING>" <PROVIDER> [options]
+```
+
+### Output location
+
+| Option | Short | Description |
+|---|---|---|
+| `--output-dir <PATH>` | `-o` | The directory to put entity files in. Paths are relative to the project directory. |
+| `--context-dir <PATH>` | | The directory to put the `DbContext` file in. Paths are relative to the project directory. |
+
+**Example — separate directories for entities and context:**
+
+```bash
+dotnet ef dbcontext scaffold "..." Microsoft.EntityFrameworkCore.SqlServer \
+  --output-dir Models \
+  --context-dir Data
+```
+
+### Naming
+
+| Option | Short | Description |
+|---|---|---|
+| `--context <NAME>` | `-c` | The name of the `DbContext` class. Defaults to the database name. |
+| `--namespace <NAMESPACE>` | `-n` | The namespace for entity classes. Matches the directory by default. |
+| `--context-namespace <NAMESPACE>` | | The namespace for the `DbContext` class. Matches the directory by default. |
+
+### Code style
+
+| Option | Short | Description |
+|---|---|---|
+| `--data-annotations` | `-d` | Use attributes to configure the model where possible. If omitted, only the Fluent API is used. |
+| `--no-onconfiguring` | | Don't generate `DbContext.OnConfiguring`. |
+| `--use-database-names` | | Use table, view, sequence, and column names directly from the database without any renaming. |
+| `--no-pluralize` | | Don't use the pluralizer when naming `DbSet` properties and navigation properties. |
+
+### Filtering tables
+
+| Option | Short | Description |
+|---|---|---|
+| `--table <TABLE>` | `-t` | The tables and views to generate entity types for. Repeat for multiple tables. Tables in a specific schema can be included using the `schema.table` format. |
+| `--schema <SCHEMA>` | | The schemas of tables and views to generate entity types for. All tables and views in the schema are included, even without `--table`. |
+
+**Example — scaffold only two specific tables:**
+
+```bash
+dotnet ef dbcontext scaffold "..." Microsoft.EntityFrameworkCore.SqlServer \
+  --table Orders \
+  --table OrderItems
+```
+
+### Overwriting files
+
+| Option | Short | Description |
+|---|---|---|
+| `--force` | `-f` | Overwrite existing files. |
+
+## Re-scaffolding when the database changes
+
+When your database schema changes, re-run the scaffold command with `--force` to regenerate all files:
+
+```bash
+dotnet ef dbcontext scaffold "..." Microsoft.EntityFrameworkCore.SqlServer --force
+```
+
+<Warning>
+`--force` overwrites all previously generated files. Any manual edits made directly to those files will be lost. Use `partial` classes and separate files to preserve customizations across re-scaffold runs.
+</Warning>
+
+## Customizing generated code
+
+Because all generated classes are `partial`, you can extend them in separate files that are never touched by the scaffolder.
+
+**Add computed properties in a partial class:**
+
+```csharp
+// Post.Extensions.cs — never overwritten by scaffolding
+public partial class Post
+{
+    public string Slug => Title.ToLowerInvariant().Replace(' ', '-');
+}
+```
+
+**Override `OnConfiguring` behavior using a constructor:**
+
+Instead of relying on the scaffolded `OnConfiguring`, register the context with dependency injection in your startup code and use `--no-onconfiguring` when scaffolding:
+
+```csharp
+// Program.cs
+builder.Services.AddDbContext<BloggingContext>(options =>
+    options.UseSqlServer(builder.Configuration.GetConnectionString("BloggingContext")));
+```
+
+```bash
+dotnet ef dbcontext scaffold "..." Microsoft.EntityFrameworkCore.SqlServer \
+  --no-onconfiguring
+```
+
+## Next steps
+
+- [dotnet-ef CLI](/tools/dotnet-ef) — full reference for all `dotnet-ef` commands and global options
+- [Migrations overview](/migrations/overview) — managing schema changes over time after the initial scaffold

@@ -1,0 +1,149 @@
+---
+title: 'Raw SQL queries'
+description: 'How to execute raw SQL in EF Core using FromSqlRaw, FromSql, ExecuteSqlRaw, ExecuteSql, and stored procedures, with parameterization guidance.'
+keywords: ['ef core', 'raw sql', 'fromsql', 'fromsqlraw', 'executesql', 'executesqlraw', 'stored procedures', 'sql injection', 'parameterized queries']
+---
+
+EF Core lets you drop down to raw SQL when LINQ cannot express what you need, or when you want to use a hand-tuned query, a stored procedure, or a DDL statement. The API is split into two groups:
+
+- **`FromSql` / `FromSqlRaw`** — query methods on `DbSet` that return entity instances.
+- **`ExecuteSql` / `ExecuteSqlRaw`** — command methods on `db.Database` for non-query statements.
+
+## `FromSqlRaw` — raw SQL that returns entities
+
+`FromSqlRaw` creates an `IQueryable<TEntity>` from a raw SQL string. Use `{0}`, `{1}`, … as positional placeholders for parameters.
+
+```csharp
+int minimumViews = 1000;
+
+List<Post> popular = await db.Posts
+    .FromSqlRaw("SELECT * FROM Posts WHERE ViewCount >= {0}", minimumViews)
+    .ToListAsync();
+```
+
+EF Core converts each parameter value to a `DbParameter` automatically, so the final SQL is parameterized.
+
+<Warning>
+Never pass a concatenated or interpolated string (`$""`) with user-supplied values to `FromSqlRaw`. Doing so bypasses parameterization and exposes your application to SQL injection. Use positional placeholders (`{0}`) or switch to `FromSql`.
+</Warning>
+
+## `FromSql` — interpolated string syntax
+
+`FromSql` accepts a C# interpolated string. Each interpolated value is extracted and passed as a `DbParameter` — the string itself is never sent with the values embedded in it.
+
+```csharp
+int minimumViews = 1000;
+
+List<Post> popular = await db.Posts
+    .FromSql($"SELECT * FROM Posts WHERE ViewCount >= {minimumViews}")
+    .ToListAsync();
+```
+
+<Note>
+`FromSql` looks like string interpolation but is safe from SQL injection because EF Core intercepts the `FormattableString` and parameterizes its arguments before sending the query. This is different from passing an already-interpolated `string`.
+</Note>
+
+### Parameterized queries with `FromSqlRaw` and named parameters
+
+You can also supply `DbParameter` instances directly and use named placeholders:
+
+```csharp
+var param = new SqlParameter("@minViews", 1000);
+
+List<Post> popular = await db.Posts
+    .FromSqlRaw("SELECT * FROM Posts WHERE ViewCount >= @minViews", param)
+    .ToListAsync();
+```
+
+## Composing LINQ on top of raw SQL
+
+Both `FromSql` and `FromSqlRaw` return an `IQueryable<TEntity>`. You can compose standard LINQ operators on top of the result — EF Core wraps your SQL in a subquery and applies the additional clauses.
+
+```csharp
+List<Post> result = await db.Posts
+    .FromSql($"SELECT * FROM Posts WHERE IsPublished = 1")
+    .Where(p => p.ViewCount > 500)
+    .OrderByDescending(p => p.PublishedAt)
+    .Take(10)
+    .ToListAsync();
+```
+
+The SQL sent to the database will look something like:
+
+```sql
+SELECT TOP(10) [p].[Id], [p].[Title], ...
+FROM (
+    SELECT * FROM Posts WHERE IsPublished = 1
+) AS [p]
+WHERE [p].[ViewCount] > 500
+ORDER BY [p].[PublishedAt] DESC
+```
+
+<Note>
+The raw SQL must return columns that map to all non-nullable properties of the entity type. EF Core does not validate the SQL at build time.
+</Note>
+
+## `ExecuteSql` and `ExecuteSqlRaw` — non-query commands
+
+Use the methods on `db.Database` for `INSERT`, `UPDATE`, `DELETE`, DDL statements, or any command that does not return entity rows. Both methods return the number of rows affected.
+
+<CodeGroup>
+
+```csharp ExecuteSql (interpolated)
+int affected = await db.Database.ExecuteSqlAsync(
+    $"UPDATE Posts SET ViewCount = 0 WHERE AuthorId = {authorId}");
+```
+
+```csharp ExecuteSqlRaw (positional)
+int affected = await db.Database.ExecuteSqlRawAsync(
+    "UPDATE Posts SET ViewCount = 0 WHERE AuthorId = {0}", authorId);
+```
+
+</CodeGroup>
+
+<Warning>
+`ExecuteSqlRaw` carries the same injection risk as `FromSqlRaw`. Always pass user-supplied values as parameters, never embed them in the SQL string directly.
+</Warning>
+
+## Stored procedures
+
+### Querying with a stored procedure
+
+Use `FromSql` or `FromSqlRaw` to call a stored procedure that returns a result set matching an entity type.
+
+```csharp
+List<Post> posts = await db.Posts
+    .FromSql($"EXEC dbo.GetPostsByAuthor {authorId}")
+    .ToListAsync();
+```
+
+<Note>
+You cannot compose additional LINQ operators (such as `Where` or `OrderBy`) on top of a stored procedure result in most databases, because EF Core cannot wrap a stored procedure call in a subquery.
+</Note>
+
+### Executing a stored procedure without a result set
+
+```csharp
+await db.Database.ExecuteSqlAsync(
+    $"EXEC dbo.ArchivePosts {cutoffDate}");
+```
+
+### Stored procedures with output parameters
+
+For stored procedures with output parameters, create and pass `DbParameter` instances directly and read the output value after execution.
+
+```csharp
+var outputParam = new SqlParameter
+{
+    ParameterName = "@PostCount",
+    SqlDbType = SqlDbType.Int,
+    Direction = ParameterDirection.Output
+};
+
+await db.Database.ExecuteSqlRawAsync(
+    "EXEC dbo.CountPostsByAuthor @AuthorId = {0}, @PostCount = @PostCount OUTPUT",
+    authorId,
+    outputParam);
+
+int postCount = (int)outputParam.Value;
+```

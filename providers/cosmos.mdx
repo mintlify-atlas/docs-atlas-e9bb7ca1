@@ -1,0 +1,163 @@
+---
+title: 'Azure Cosmos DB'
+description: 'Configure EF Core to connect to Azure Cosmos DB using the Microsoft.EntityFrameworkCore.Cosmos provider. Model entity types as JSON documents stored in containers.'
+keywords: ['cosmos db', 'azure cosmos', 'entity framework core', 'usecosmos', 'partition key', 'container', 'document', 'nosql']
+---
+
+The Azure Cosmos DB provider connects EF Core to Azure Cosmos DB for NoSQL. Rather than mapping entity types to relational tables, this provider maps them to JSON documents stored in Cosmos DB containers. The provider supports LINQ queries, change tracking, and owned entity types as embedded documents.
+
+## Installation
+
+```bash
+dotnet add package Microsoft.EntityFrameworkCore.Cosmos
+```
+
+## Configuration
+
+### Account endpoint and key
+
+```csharp
+protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    => optionsBuilder.UseCosmos(
+        accountEndpoint: "https://myaccount.documents.azure.com:443/",
+        accountKey: "myaccountkey==",
+        databaseName: "MyDatabase");
+```
+
+Or using dependency injection:
+
+```csharp
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseCosmos(
+        builder.Configuration["Cosmos:Endpoint"],
+        builder.Configuration["Cosmos:Key"],
+        builder.Configuration["Cosmos:Database"]));
+```
+
+### Connection string
+
+```csharp
+options.UseCosmos(
+    connectionString: "AccountEndpoint=https://myaccount.documents.azure.com:443/;AccountKey=myaccountkey==",
+    databaseName: "MyDatabase");
+```
+
+### Azure token credential (managed identity / Azure AD)
+
+```csharp
+options.UseCosmos(
+    accountEndpoint: "https://myaccount.documents.azure.com:443/",
+    tokenCredential: new DefaultAzureCredential(),
+    databaseName: "MyDatabase");
+```
+
+<Tip>
+In production on Azure, prefer `DefaultAzureCredential` or a workload identity over a static account key. This avoids storing secrets in configuration and enables automatic token rotation.
+</Tip>
+
+## Modeling: containers
+
+By default, all entity types in a `DbContext` are mapped to a single container named after the `DbContext` class. Use `ToContainer()` to specify a container explicitly:
+
+```csharp
+modelBuilder.Entity<Order>()
+    .ToContainer("Orders");
+
+modelBuilder.Entity<Customer>()
+    .ToContainer("Customers");
+```
+
+## Modeling: partition keys
+
+Every Cosmos DB container should have a partition key. Configure it with `HasPartitionKey()`:
+
+```csharp
+modelBuilder.Entity<Order>()
+    .ToContainer("Orders")
+    .HasPartitionKey(o => o.CustomerId);
+```
+
+EF Core supports hierarchical partition keys (up to three levels) available in Cosmos DB. Pass the property names as strings to the `HasPartitionKey` overload:
+
+```csharp
+modelBuilder.Entity<Order>()
+    .ToContainer("Orders")
+    .HasPartitionKey("TenantId", "CustomerId");
+```
+
+<Note>
+The partition key property is stored in the JSON document alongside the other entity properties. Choose a partition key with high cardinality and even distribution to avoid hot partitions.
+</Note>
+
+## Owned entities as embedded documents
+
+Related data is modeled as owned types, which EF Core serializes as nested JSON objects within the parent document:
+
+```csharp
+public class Order
+{
+    public Guid Id { get; set; }
+    public string CustomerId { get; set; } = null!;
+    public ShippingAddress Address { get; set; } = null!;
+    public List<OrderLine> Lines { get; set; } = new();
+}
+
+public class ShippingAddress
+{
+    public string Street { get; set; } = null!;
+    public string City { get; set; } = null!;
+}
+
+public class OrderLine
+{
+    public string ProductId { get; set; } = null!;
+    public int Quantity { get; set; }
+}
+```
+
+```csharp
+modelBuilder.Entity<Order>(order =>
+{
+    order.ToContainer("Orders");
+    order.HasPartitionKey(o => o.CustomerId);
+    order.OwnsOne(o => o.Address);
+    order.OwnsMany(o => o.Lines);
+});
+```
+
+The entire `Order`, including its address and lines, is stored as a single Cosmos DB document.
+
+## Querying with LINQ
+
+LINQ queries are translated to the Cosmos DB SQL API:
+
+```csharp
+// Translated to a point read when filtering by partition key + id
+var order = await context.Orders
+    .Where(o => o.CustomerId == "cust-1" && o.Id == orderId)
+    .FirstOrDefaultAsync();
+
+// Collection query
+var recentOrders = await context.Orders
+    .Where(o => o.CustomerId == "cust-1")
+    .OrderByDescending(o => o.PlacedAt)
+    .Take(10)
+    .ToListAsync();
+```
+
+<Note>
+Cross-partition queries are supported but incur higher RU cost. Filtering by partition key allows Cosmos DB to route the query to a single partition.
+</Note>
+
+## Differences from relational providers
+
+The Cosmos DB provider behaves differently from relational providers in several important ways:
+
+| Feature | Cosmos DB provider |
+|---|---|
+| **Migrations** | Not applicable. Cosmos DB creates containers on demand when `EnsureCreatedAsync()` is called or when data is first written. |
+| **Transactions** | A single document is the unit of atomicity. Multi-document transactions within a single partition are supported via transactional batch, but cross-partition transactions are not. |
+| **Joins** | Cross-container joins are not supported. Model related data as owned types within the same document instead. |
+| **Foreign keys** | Not enforced. Relationships between containers must be managed in application code. |
+| **Schema** | Schemaless. Each document can have different fields, but EF Core enforces the model at the application level. |
+| **LINQ support** | A subset of LINQ is supported. Complex server-side projections and grouping have limitations. |

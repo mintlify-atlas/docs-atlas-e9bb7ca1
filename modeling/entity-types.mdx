@@ -1,0 +1,248 @@
+---
+title: 'Entity types'
+description: 'Configure CLR classes as entity types mapped to database tables using data annotations or the Fluent API.'
+---
+
+An entity type is a CLR class that EF Core maps to a database table (or view). Any class exposed as a `DbSet<T>` property on your `DbContext`, or reachable through navigation properties from such a class, is automatically included in the model.
+
+```csharp
+public class AppDbContext : DbContext
+{
+    public DbSet<Blog> Blogs { get; set; }
+    public DbSet<Post> Posts { get; set; }
+}
+```
+
+## Included and excluded types
+
+By default, EF Core includes all types reachable through `DbSet` properties or navigation properties. You can explicitly exclude a type.
+
+<Tabs>
+  <Tab title="Data annotations">
+    ```csharp
+    [NotMapped]
+    public class AuditLog
+    {
+        public int Id { get; set; }
+        public string Message { get; set; }
+    }
+    ```
+  </Tab>
+  <Tab title="Fluent API">
+    ```csharp
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Ignore<AuditLog>();
+    }
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  `modelBuilder.Ignore<T>()` is typically used to remove types that were added to the model by convention, such as types discovered through navigation properties on included entity types.
+</Note>
+
+## Table mapping
+
+By default, each entity type maps to a table whose name matches the `DbSet<T>` property name on the context. You can override this.
+
+<Tabs>
+  <Tab title="Data annotations">
+    ```csharp
+    [Table("tbl_blogs")]
+    public class Blog
+    {
+        public int Id { get; set; }
+        public string Url { get; set; }
+    }
+    ```
+
+    You can also specify a schema:
+
+    ```csharp
+    [Table("tbl_blogs", Schema = "blogging")]
+    public class Blog
+    {
+        public int Id { get; set; }
+        public string Url { get; set; }
+    }
+    ```
+  </Tab>
+  <Tab title="Fluent API">
+    ```csharp
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Blog>()
+            .ToTable("tbl_blogs");
+    }
+    ```
+
+    With schema:
+
+    ```csharp
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Blog>()
+            .ToTable("tbl_blogs", schema: "blogging");
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Column mapping
+
+Property names map to column names by convention. You can override the column name and type.
+
+<Tabs>
+  <Tab title="Data annotations">
+    ```csharp
+    public class Blog
+    {
+        public int Id { get; set; }
+
+        [Column("blog_url")]
+        public string Url { get; set; }
+
+        [Column("rating", TypeName = "decimal(5, 2)")]
+        public decimal Rating { get; set; }
+    }
+    ```
+  </Tab>
+  <Tab title="Fluent API">
+    ```csharp
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Blog>(entity =>
+        {
+            entity.Property(b => b.Url)
+                .HasColumnName("blog_url");
+
+            entity.Property(b => b.Rating)
+                .HasColumnName("rating")
+                .HasColumnType("decimal(5, 2)");
+        });
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Shadow properties
+
+A shadow property is a property that does not have a corresponding CLR property on the entity class. Its current value is tracked in the `ChangeTracker` rather than in an instance of the entity class. Shadow properties are useful for storing database columns (such as foreign keys or audit timestamps) without adding them to the entity class.
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    // Adds a shadow property named "LastUpdated" of type DateTime
+    modelBuilder.Entity<Blog>()
+        .Property<DateTime>("LastUpdated");
+}
+```
+
+You can read and write shadow property values via `ChangeTracker`:
+
+```csharp
+context.Entry(blog).Property("LastUpdated").CurrentValue = DateTime.UtcNow;
+```
+
+<Tip>
+  Shadow properties are commonly used for audit columns and foreign key properties that you do not want to expose on the entity class.
+</Tip>
+
+## Property access modes
+
+EF Core can access properties via their CLR getter/setter or directly through a backing field. Use `UsePropertyAccessMode` to control this behavior.
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<Blog>()
+        .Property(b => b.Url)
+        .UsePropertyAccessMode(PropertyAccessMode.Field);
+}
+```
+
+The `PropertyAccessMode` enum values are:
+
+| Value | Description |
+|-------|-------------|
+| `Field` | All accesses go through the backing field. |
+| `FieldDuringConstruction` | Field is used when constructing new instances; property getters/setters for all other access. |
+| `Property` | All accesses go through the property getter/setter. |
+| `PreferField` | Field is used when available; otherwise falls back to the property. This is the default. |
+| `PreferFieldDuringConstruction` | Field during construction when available; property otherwise. |
+| `PreferProperty` | Property is used when available; otherwise falls back to the field. |
+
+## Using `IEntityTypeConfiguration<T>`
+
+For large models, you can factor entity configuration into separate classes by implementing `IEntityTypeConfiguration<TEntity>`. This keeps `OnModelCreating` clean.
+
+```csharp
+public class BlogConfiguration : IEntityTypeConfiguration<Blog>
+{
+    public void Configure(EntityTypeBuilder<Blog> builder)
+    {
+        builder.ToTable("tbl_blogs");
+
+        builder.HasKey(b => b.Id);
+
+        builder.Property(b => b.Url)
+            .HasColumnName("blog_url")
+            .IsRequired();
+    }
+}
+```
+
+Apply a single configuration class:
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.ApplyConfiguration(new BlogConfiguration());
+}
+```
+
+Apply all configuration classes from an assembly:
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
+}
+```
+
+You can also associate a configuration class with an entity type using the `[EntityTypeConfiguration]` attribute, which is applied to the entity class itself:
+
+```csharp
+[EntityTypeConfiguration<BlogConfiguration, Blog>]
+public class Blog
+{
+    public int Id { get; set; }
+    public string Url { get; set; }
+}
+```
+
+<Accordion title="Query filters">
+  EF Core supports global query filters that are automatically applied to all LINQ queries for a given entity type. These are useful for soft-delete or multi-tenancy patterns.
+
+  ```csharp
+  protected override void OnModelCreating(ModelBuilder modelBuilder)
+  {
+      modelBuilder.Entity<Post>()
+          .HasQueryFilter(p => !p.IsDeleted);
+  }
+  ```
+
+  You can also apply multiple named filters:
+
+  ```csharp
+  protected override void OnModelCreating(ModelBuilder modelBuilder)
+  {
+      modelBuilder.Entity<Post>()
+          .HasQueryFilter("softDelete", p => !p.IsDeleted)
+          .HasQueryFilter("tenant", p => p.TenantId == _tenantId);
+  }
+  ```
+
+  Filters can be disabled per-query with `IgnoreQueryFilters()`.
+</Accordion>

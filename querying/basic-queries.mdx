@@ -1,0 +1,188 @@
+---
+title: 'Basic queries'
+description: 'How to retrieve entities from a database using EF Core: loading all records, finding by primary key, async queries, projections, and common aggregate operations.'
+keywords: ['ef core', 'queries', 'linq', 'dbset', 'tolist', 'find', 'async', 'no-tracking', 'projection']
+---
+
+`DbSet<TEntity>` implements `IQueryable<TEntity>`, so every LINQ operator you write against it is translated to SQL and executed on the database. No records are fetched until a terminating call — such as `ToList()`, `FirstOrDefault()`, or `Count()` — is made.
+
+## Querying all entities
+
+Call `ToList()` on a `DbSet` to fetch every row in the corresponding table.
+
+```csharp
+using var db = new BloggingContext();
+
+List<Blog> blogs = db.Blogs.ToList();
+```
+
+For most applications, prefer the async variant so you don't block a thread while waiting for the database.
+
+## Async queries
+
+EF Core exposes async counterparts for every terminating operator. Always `await` them immediately — running multiple active operations concurrently on the same `DbContext` is not supported.
+
+<CodeGroup>
+
+```csharp sync
+List<Blog> blogs = db.Blogs.ToList();
+```
+
+```csharp async
+List<Blog> blogs = await db.Blogs.ToListAsync();
+```
+
+</CodeGroup>
+
+Other commonly used async terminators include `FirstOrDefaultAsync`, `SingleOrDefaultAsync`, `CountAsync`, `AnyAsync`, and `SumAsync`.
+
+## Finding by primary key
+
+`Find` and `FindAsync` look up an entity by its primary key. If the entity is already tracked by the context, it is returned from the local cache without hitting the database.
+
+<CodeGroup>
+
+```csharp sync
+Blog? blog = db.Blogs.Find(id);
+```
+
+```csharp async
+Blog? blog = await db.Blogs.FindAsync(id);
+```
+
+</CodeGroup>
+
+Both methods return `null` when no matching row exists. For composite keys, pass all key values in order:
+
+```csharp
+OrderItem? item = await db.OrderItems.FindAsync(orderId, productId);
+```
+
+<Note>
+`Find` only searches by primary key. Use `FirstOrDefault` or `SingleOrDefault` with a predicate when you need to look up by any other column.
+</Note>
+
+## No-tracking queries
+
+By default, EF Core tracks every entity it returns so that changes can be detected and persisted via `SaveChanges`. When you only need to read data — for example, to render a response — you can skip that overhead with `AsNoTracking()`.
+
+```csharp
+List<Blog> blogs = await db.Blogs
+    .AsNoTracking()
+    .ToListAsync();
+```
+
+Use no-tracking queries when:
+
+- You are not going to modify the returned entities.
+- You want lower memory usage and faster query execution.
+- You are serving read-only API responses or generating reports.
+
+### `AsNoTrackingWithIdentityResolution`
+
+`AsNoTracking` does not perform identity resolution: if the same row appears in multiple result positions, you get separate object instances. Use `AsNoTrackingWithIdentityResolution` to get distinct instances while still skipping change tracking.
+
+```csharp
+List<Blog> blogs = await db.Blogs
+    .AsNoTrackingWithIdentityResolution()
+    .ToListAsync();
+```
+
+## Query tracking behavior
+
+The per-query `AsNoTracking()` call overrides the default. You can change the default for all queries on a context by setting `ChangeTracker.QueryTrackingBehavior`:
+
+```csharp
+db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+```
+
+The `QueryTrackingBehavior` enum has three values:
+
+| Value | Behavior |
+|-------|----------|
+| `TrackAll` | All returned entities are tracked. This is the default. |
+| `NoTracking` | No entities are tracked. Identity resolution is not performed. |
+| `NoTrackingWithIdentityResolution` | No entities are tracked. Identity resolution is performed. |
+
+You can also set this globally in `OnConfiguring`:
+
+```csharp
+protected override void OnConfiguring(DbContextOptionsBuilder options)
+    => options
+        .UseSqlServer(connectionString)
+        .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
+```
+
+## Projections using `Select`
+
+Rather than loading full entity instances, project to a smaller shape using `Select`. This reduces the amount of data transferred from the database.
+
+```csharp
+var titles = await db.Blogs
+    .Select(b => b.Title)
+    .ToListAsync();
+```
+
+Project to an anonymous type or a dedicated DTO:
+
+```csharp
+var summaries = await db.Blogs
+    .Select(b => new BlogSummary
+    {
+        Id = b.Id,
+        Title = b.Title,
+        PostCount = b.Posts.Count
+    })
+    .ToListAsync();
+```
+
+<Tip>
+Projections are not tracked by the change tracker regardless of the tracking behavior setting, because the result is not an entity type.
+</Tip>
+
+## Single-element operators
+
+Use these operators when you expect at most one result, or want to assert there is exactly one.
+
+```csharp
+// Returns null if not found; throws if more than one matches.
+Blog? blog = await db.Blogs
+    .SingleOrDefaultAsync(b => b.Url == "https://example.com");
+
+// Returns null if not found; returns the first match if multiple exist.
+Blog? latest = await db.Blogs
+    .OrderByDescending(b => b.CreatedAt)
+    .FirstOrDefaultAsync();
+```
+
+| Method | No match | More than one match |
+|--------|----------|---------------------|
+| `Single` | Throws | Throws |
+| `SingleOrDefault` | Returns `null` / default | Throws |
+| `First` | Throws | Returns first |
+| `FirstOrDefault` | Returns `null` / default | Returns first |
+
+## Aggregate operators
+
+EF Core translates standard LINQ aggregates to their SQL equivalents.
+
+```csharp
+// Total number of blogs.
+int total = await db.Blogs.CountAsync();
+
+// Number of published posts.
+int published = await db.Posts
+    .CountAsync(p => p.IsPublished);
+
+// Whether any post has more than 1000 views.
+bool hasPopular = await db.Posts
+    .AnyAsync(p => p.ViewCount > 1000);
+
+// Sum of all view counts.
+long totalViews = await db.Posts
+    .SumAsync(p => (long)p.ViewCount);
+
+// Average rating across all posts.
+double? avgRating = await db.Posts
+    .AverageAsync(p => p.Rating);
+```

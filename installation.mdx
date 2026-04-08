@@ -1,0 +1,186 @@
+---
+title: "Installation"
+description: "Install EF Core and choose a database provider package. Covers prerequisites, all supported providers, and the dotnet-ef CLI tool."
+---
+
+## Prerequisites
+
+- **.NET SDK** — EF Core 9 targets .NET 8 and later. Download the SDK from [dot.net](https://dot.net).
+- **A .NET project** — Console, ASP.NET Core, Worker Service, or any other project type that targets a supported .NET version.
+
+## Core package vs. provider packages
+
+You do not install `Microsoft.EntityFrameworkCore` directly. Instead, install the **provider package** for your target database. Each provider package has a dependency on the core package and pulls it in automatically.
+
+The only reason to reference `Microsoft.EntityFrameworkCore` directly is if you are building a library that should work with any provider.
+
+## Provider packages
+
+Install the package that matches your database. For databases not listed here, see [providers/overview](/providers/overview).
+
+| Database | Package | Notes |
+|---|---|---|
+| SQL Server / Azure SQL | `Microsoft.EntityFrameworkCore.SqlServer` | Microsoft first-party |
+| SQLite | `Microsoft.EntityFrameworkCore.Sqlite` | Microsoft first-party, no server required |
+| Azure Cosmos DB | `Microsoft.EntityFrameworkCore.Cosmos` | Microsoft first-party |
+| In-memory | `Microsoft.EntityFrameworkCore.InMemory` | For testing only — not for production |
+| PostgreSQL | `Npgsql.EntityFrameworkCore.PostgreSQL` | Community, maintained by Npgsql |
+| MySQL | `Pomelo.EntityFrameworkCore.MySql` | Community, maintained by Pomelo |
+| MariaDB | `Pomelo.EntityFrameworkCore.MySql` | Same package as MySQL |
+
+### SQL Server
+
+<CodeGroup>
+
+```bash dotnet CLI
+dotnet add package Microsoft.EntityFrameworkCore.SqlServer
+```
+
+```powershell Package Manager Console
+Install-Package Microsoft.EntityFrameworkCore.SqlServer
+```
+
+</CodeGroup>
+
+### SQLite
+
+<CodeGroup>
+
+```bash dotnet CLI
+dotnet add package Microsoft.EntityFrameworkCore.Sqlite
+```
+
+```powershell Package Manager Console
+Install-Package Microsoft.EntityFrameworkCore.Sqlite
+```
+
+</CodeGroup>
+
+### Azure Cosmos DB
+
+<CodeGroup>
+
+```bash dotnet CLI
+dotnet add package Microsoft.EntityFrameworkCore.Cosmos
+```
+
+```powershell Package Manager Console
+Install-Package Microsoft.EntityFrameworkCore.Cosmos
+```
+
+</CodeGroup>
+
+### In-memory (testing)
+
+<CodeGroup>
+
+```bash dotnet CLI
+dotnet add package Microsoft.EntityFrameworkCore.InMemory
+```
+
+```powershell Package Manager Console
+Install-Package Microsoft.EntityFrameworkCore.InMemory
+```
+
+</CodeGroup>
+
+<Warning>
+  The in-memory provider does not enforce relational constraints and behaves differently from a real database in several ways. Use it only for unit tests, not for integration tests or production workloads.
+</Warning>
+
+### PostgreSQL
+
+<CodeGroup>
+
+```bash dotnet CLI
+dotnet add package Npgsql.EntityFrameworkCore.PostgreSQL
+```
+
+```powershell Package Manager Console
+Install-Package Npgsql.EntityFrameworkCore.PostgreSQL
+```
+
+</CodeGroup>
+
+### MySQL / MariaDB
+
+<CodeGroup>
+
+```bash dotnet CLI
+dotnet add package Pomelo.EntityFrameworkCore.MySql
+```
+
+```powershell Package Manager Console
+Install-Package Pomelo.EntityFrameworkCore.MySql
+```
+
+</CodeGroup>
+
+## Design-time tooling package
+
+If you plan to use migrations or scaffolding, add `Microsoft.EntityFrameworkCore.Design` to your project. This package is required by the `dotnet-ef` tool.
+
+<CodeGroup>
+
+```bash dotnet CLI
+dotnet add package Microsoft.EntityFrameworkCore.Design
+```
+
+```powershell Package Manager Console
+Install-Package Microsoft.EntityFrameworkCore.Design
+```
+
+</CodeGroup>
+
+## Installing the dotnet-ef tool
+
+`dotnet ef` is the EF Core command-line tool used for design-time tasks such as creating and applying migrations, and scaffolding a model from an existing database.
+
+Install it as a global .NET tool:
+
+```bash
+dotnet tool install --global dotnet-ef
+```
+
+To update an existing installation:
+
+```bash
+dotnet tool update --global dotnet-ef
+```
+
+Verify the installation:
+
+```bash
+dotnet ef --version
+```
+
+<Tip>
+  You can also install `dotnet-ef` as a local tool by omitting `--global` and adding a tool manifest (`dotnet new tool-manifest`). Local tools are pinned to a specific version per repository, which is useful in CI environments.
+</Tip>
+
+## Daily builds
+
+Daily builds of EF Core are published automatically whenever a commit is merged to the `main` branch. They contain the latest bug fixes and features, which can lag several weeks behind in official preview and release packages.
+
+To use daily builds, add the following `NuGet.config` file next to your solution or `.csproj`:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+    <packageSources>
+        <add key="dotnet11" value="https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet11/nuget/v3/index.json" />
+        <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+    </packageSources>
+</configuration>
+```
+
+Then reference packages using a wildcard version to always pull the latest daily build:
+
+```xml
+<ItemGroup>
+  <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="11.0.0-*" />
+  <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.0-*" />
+</ItemGroup>
+```
+
+See [providers/overview](/providers/overview) for community providers and additional database support.

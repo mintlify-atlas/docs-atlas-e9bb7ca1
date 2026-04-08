@@ -1,0 +1,207 @@
+---
+title: 'Basic save operations'
+description: 'Add, update, and delete entities using DbContext, and save changes to the database with SaveChanges and SaveChangesAsync.'
+---
+
+Each `DbContext` instance tracks changes made to entities. These tracked changes are written to the database when you call `SaveChanges()` or `SaveChangesAsync()`.
+
+## Adding entities
+
+Use `db.Add()` to begin tracking an entity in the `Added` state. When you call `SaveChanges()`, EF Core issues an `INSERT` statement for that entity and any reachable entities that are not already tracked.
+
+<Steps>
+  <Step title="Create the entity">
+
+```csharp
+var blog = new Blog { Url = "https://example.com" };
+```
+
+  </Step>
+  <Step title="Add it to the context">
+
+```csharp
+db.Add(blog);
+// or via the DbSet:
+db.Blogs.Add(blog);
+```
+
+  </Step>
+  <Step title="Save to the database">
+
+```csharp
+db.SaveChanges();
+```
+
+  </Step>
+</Steps>
+
+### Adding multiple entities
+
+Use `AddRange()` to add several entities in a single call:
+
+```csharp
+var blogs = new[]
+{
+    new Blog { Url = "https://example.com/1" },
+    new Blog { Url = "https://example.com/2" },
+};
+
+db.AddRange(blogs);
+db.SaveChanges();
+```
+
+<Tip>
+  `AddRange` accepts either `params object[]` or `IEnumerable<object>`, so you can pass a list, array, or inline arguments.
+</Tip>
+
+## Updating entities
+
+EF Core detects changes to property values on tracked entities automatically. You do not need to call any method to mark an entity as modified — just load it, change its properties, and call `SaveChanges()`.
+
+```csharp
+var blog = db.Blogs.Single(b => b.BlogId == 1);
+blog.Url = "https://example.com/updated";
+
+db.SaveChanges(); // issues an UPDATE for the changed column(s)
+```
+
+### Updating a detached entity
+
+When you have an entity that was not loaded by the current context (for example, it arrived from a web request), call `db.Update()` to attach it and mark all its properties as modified:
+
+```csharp
+public void UpdateBlog(Blog blog)
+{
+    db.Update(blog);
+    db.SaveChanges();
+}
+```
+
+<Warning>
+  `db.Update()` marks **all** scalar properties as modified, so EF Core issues an `UPDATE` that touches every column. If you only need to update specific columns, load the entity first and mutate only the required properties.
+</Warning>
+
+## Deleting entities
+
+Use `db.Remove()` to mark an entity for deletion. EF Core issues a `DELETE` when you call `SaveChanges()`.
+
+```csharp
+var blog = db.Blogs.Single(b => b.BlogId == 1);
+
+db.Remove(blog);
+db.SaveChanges();
+```
+
+If the entity is in the `Added` state (not yet persisted), `Remove()` simply stops tracking it rather than scheduling a `DELETE`.
+
+### Deleting multiple entities
+
+```csharp
+var oldBlogs = db.Blogs.Where(b => b.CreatedAt < cutoff).ToList();
+
+db.RemoveRange(oldBlogs);
+db.SaveChanges();
+```
+
+## SaveChanges and SaveChangesAsync
+
+`SaveChanges()` writes all pending `Added`, `Modified`, and `Deleted` entities to the database and returns the number of state entries written.
+
+<Tabs>
+  <Tab title="Synchronous">
+
+```csharp
+int count = db.SaveChanges();
+Console.WriteLine($"{count} record(s) saved.");
+```
+
+  </Tab>
+  <Tab title="Asynchronous">
+
+```csharp
+int count = await db.SaveChangesAsync();
+Console.WriteLine($"{count} record(s) saved.");
+```
+
+  </Tab>
+</Tabs>
+
+Before executing any SQL, `SaveChanges()` automatically calls `ChangeTracker.DetectChanges()` to discover any property modifications on tracked entities. You can disable this via `ChangeTracker.AutoDetectChangesEnabled`.
+
+## Handling DbUpdateException
+
+`SaveChanges()` throws `DbUpdateException` when the database reports an error, such as a constraint violation. The exception exposes the `Entries` property, which lists the `EntityEntry` objects that were involved in the failure.
+
+```csharp
+try
+{
+    db.SaveChanges();
+}
+catch (DbUpdateException ex)
+{
+    foreach (var entry in ex.Entries)
+    {
+        Console.WriteLine($"Failed entity: {entry.Entity.GetType().Name}");
+    }
+
+    // Inspect ex.InnerException for the underlying database error.
+    throw;
+}
+```
+
+`DbUpdateConcurrencyException` is a subclass of `DbUpdateException` and is thrown specifically when optimistic concurrency violations occur. See [Transactions and concurrency](/saving/transactions-and-concurrency) for retry patterns.
+
+## Bulk operations (EF Core 7+)
+
+For large data modifications that do not require loading entities into memory, EF Core 7 introduced `ExecuteUpdateAsync()` and `ExecuteDeleteAsync()`. These methods translate directly to a single `UPDATE` or `DELETE` SQL statement and bypass the change tracker entirely.
+
+### ExecuteDeleteAsync
+
+```csharp
+// Delete all blogs where the rating is below 2 — no entities are loaded.
+await db.Blogs
+    .Where(b => b.Rating < 2)
+    .ExecuteDeleteAsync();
+```
+
+### ExecuteUpdateAsync
+
+```csharp
+// Set the rating to 0 for all matching blogs.
+await db.Blogs
+    .Where(b => b.Rating < 2)
+    .ExecuteUpdateAsync(setters => setters
+        .SetProperty(b => b.Rating, 0));
+```
+
+<Note>
+  `ExecuteDeleteAsync` and `ExecuteUpdateAsync` do **not** update the change tracker. If you have entities of the affected type already loaded in the same context instance, their in-memory state will be out of sync with the database after these calls.
+</Note>
+
+<AccordionGroup>
+  <Accordion title="Accepting or rejecting changes manually">
+
+    By default, `SaveChanges()` accepts all changes on success, transitioning `Added` and `Modified` entities to `Unchanged`. You can control this explicitly:
+
+    ```csharp
+    // Changes are NOT accepted if SaveChanges throws — useful when you handle
+    // the exception and want to retry with the same context.
+    db.SaveChanges(acceptAllChangesOnSuccess: false);
+
+    // Accept or reject manually:
+    db.ChangeTracker.AcceptAllChanges();
+    ```
+
+  </Accordion>
+  <Accordion title="SaveChanges events">
+
+    `DbContext` exposes three events you can subscribe to:
+
+    ```csharp
+    db.SavingChanges  += (sender, args) => Console.WriteLine("Saving...");
+    db.SavedChanges   += (sender, args) => Console.WriteLine($"Saved {args.EntitiesSavedCount} entities.");
+    db.SaveChangesFailed += (sender, args) => Console.WriteLine($"Failed: {args.Exception.Message}");
+    ```
+
+  </Accordion>
+</AccordionGroup>

@@ -1,0 +1,103 @@
+---
+title: 'Migrations overview'
+description: 'An introduction to EF Core migrations: how they work, what they generate, and the basic workflow for keeping your database schema in sync with your model.'
+keywords: ['ef core', 'migrations', 'database schema', 'dotnet ef', 'model snapshot']
+---
+
+Migrations provide a way to incrementally apply schema changes to your database as your EF Core model evolves over time. Rather than dropping and recreating the database, EF Core tracks what changes were made and generates the SQL to bring the database schema in sync.
+
+## What migrations are and why you need them
+
+When you define a `DbContext` and entity classes, EF Core uses them as the source of truth for your database schema. As your application grows, you add properties, rename columns, introduce new tables, and drop old ones. Migrations capture each of those changes as a discrete, versioned unit that can be applied to any environment—development, staging, or production—without losing existing data.
+
+Without migrations, you would need to write and maintain DDL scripts by hand, keep them in sync with your model, and run them in the right order on every environment.
+
+## How EF Core migrations work
+
+Each time you add a migration, EF Core compares your current model against a **model snapshot**—a C# representation of the last known state of your schema stored in `Migrations/YourContextModelSnapshot.cs`. The diff between the snapshot and your current model determines what operations to include in the migration.
+
+A migration class inherits from `Microsoft.EntityFrameworkCore.Migrations.Migration` and contains two methods:
+
+- **`Up`** — contains the `MigrationBuilder` operations that advance the database to this migration's state (e.g. creating a table, adding a column).
+- **`Down`** — contains the operations that reverse the migration, returning the database to its previous state.
+
+```csharp
+public partial class AddBlogDescription : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.AddColumn<string>(
+            name: "Description",
+            table: "Blogs",
+            type: "nvarchar(max)",
+            nullable: true);
+    }
+
+    protected override void Down(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.DropColumn(
+            name: "Description",
+            table: "Blogs");
+    }
+}
+```
+
+The `MigrationBuilder` class exposes a fluent API covering all schema operations: `CreateTable`, `AddColumn`, `AddForeignKey`, `CreateIndex`, `InsertData`, `Sql`, and many more.
+
+## The `__EFMigrationsHistory` table
+
+EF Core tracks which migrations have been applied by recording them in a table named `__EFMigrationsHistory` in your database. Each row stores the migration identifier (e.g. `20240315120000_AddBlogDescription`) and the EF Core product version that generated it.
+
+When you run `dotnet ef database update`, EF Core reads this table to determine which migrations are pending, then applies only those. This makes the process idempotent: running the command again when everything is up to date is a no-op.
+
+<Note>
+The history table name and schema can be customized by calling `MigrationsHistoryTable` in `OnConfiguring` or in `AddDbContext`. The default name is `__EFMigrationsHistory`.
+</Note>
+
+## Prerequisites
+
+You need the `dotnet-ef` global tool installed to run migration commands from the CLI. Install or update it with:
+
+```bash
+dotnet tool install --global dotnet-ef
+```
+
+Your project also needs the `Microsoft.EntityFrameworkCore.Design` package:
+
+```bash
+dotnet add package Microsoft.EntityFrameworkCore.Design
+```
+
+## Basic workflow
+
+<Steps>
+  <Step title="Change your model">
+    Add, remove, or modify entity classes and properties in your `DbContext` as needed for your feature.
+  </Step>
+  <Step title="Add a migration">
+    Run the following command from your project directory. Replace `MigrationName` with a descriptive name for the change.
+
+    ```bash
+    dotnet ef migrations add MigrationName
+    ```
+
+    EF Core generates a new migration file in the `Migrations` folder and updates the model snapshot.
+  </Step>
+  <Step title="Review the migration">
+    Open the generated migration file and verify the `Up` and `Down` methods reflect the intended schema changes. Edit them if the scaffolded output needs adjustment.
+  </Step>
+  <Step title="Apply the migration">
+    Update the database to apply all pending migrations:
+
+    ```bash
+    dotnet ef database update
+    ```
+
+    EF Core executes the `Up` method of each unapplied migration and records them in `__EFMigrationsHistory`.
+  </Step>
+</Steps>
+
+## Next steps
+
+- [Managing migrations](/migrations/managing-migrations) — creating, listing, removing, and customizing migrations
+- [Applying migrations](/migrations/applying-migrations) — CLI, runtime, SQL scripts, and CI/CD

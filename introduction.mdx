@@ -1,0 +1,113 @@
+---
+title: "Introduction"
+description: "EF Core is a modern object-database mapper for .NET. It supports LINQ queries, change tracking, updates, and schema migrations across SQL Server, SQLite, Azure Cosmos DB, PostgreSQL, MySQL, and more."
+---
+
+## What is EF Core?
+
+Entity Framework Core (EF Core) is a modern object-database mapper for .NET. It lets you work with a database using .NET objects, eliminating most of the data-access code you would otherwise need to write.
+
+EF Core is open-source, cross-platform, and maintained by Microsoft as part of the [.NET Foundation](https://dotnetfoundation.org/). It is licensed under the MIT License.
+
+Key capabilities from the source:
+
+- **LINQ queries** — Write strongly-typed C# queries that EF Core translates into SQL at runtime.
+- **Change tracking** — EF Core automatically tracks changes to your entity instances and generates the correct SQL when you call `SaveChanges`.
+- **Updates** — Insert, update, and delete records through your object model; no hand-written SQL required for common operations.
+- **Schema migrations** — Evolve your database schema incrementally alongside your model using versioned migration files.
+
+<Note>
+  EF Core does not support multiple parallel operations on the same `DbContext` instance. Always `await` async calls immediately, or use separate `DbContext` instances for operations that run in parallel.
+</Note>
+
+## Key concepts
+
+### DbContext
+
+`DbContext` represents a session with the database. It is a combination of the Unit of Work and Repository patterns. You derive from it to define your model and configure your database connection:
+
+```csharp
+public class BloggingContext : DbContext
+{
+    public DbSet<Blog> Blogs { get; set; }
+    public DbSet<Post> Posts { get; set; }
+
+    protected override void OnConfiguring(DbContextOptionsBuilder options)
+        => options.UseSqlServer("Server=(localdb)\\mssqllocaldb;Database=Blogging");
+}
+```
+
+Override `OnConfiguring` to configure the database connection, or pass a `DbContextOptions` instance through the constructor when using dependency injection.
+
+### DbSet&lt;TEntity&gt;
+
+`DbSet<TEntity>` represents a table (or collection) in the database and is the entry point for querying and saving instances of `TEntity`. LINQ queries against a `DbSet` are translated into queries against the database.
+
+```csharp
+// DbSet properties are declared on your DbContext
+public DbSet<Blog> Blogs { get; set; }
+public DbSet<Post> Posts { get; set; }
+```
+
+### ModelBuilder
+
+Override `OnModelCreating` on your `DbContext` to configure the model that EF Core discovers by convention. Use `ModelBuilder` to specify table names, column types, relationships, indexes, and other schema details that cannot be inferred automatically.
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.Entity<Blog>()
+        .HasMany(b => b.Posts)
+        .WithOne(p => p.Blog)
+        .HasForeignKey(p => p.BlogId);
+}
+```
+
+### Migrations
+
+Migrations let you incrementally apply schema changes to your database as your model evolves. Each migration is a C# file that describes the forward (`Up`) and reverse (`Down`) changes. You create and apply them with the `dotnet-ef` CLI tool.
+
+```bash
+dotnet ef migrations add InitialCreate
+dotnet ef database update
+```
+
+## Supported databases
+
+EF Core supports the following databases through a provider plugin API:
+
+| Database | Provider package |
+|---|---|
+| SQL Server / Azure SQL | `Microsoft.EntityFrameworkCore.SqlServer` |
+| SQLite | `Microsoft.EntityFrameworkCore.Sqlite` |
+| Azure Cosmos DB | `Microsoft.EntityFrameworkCore.Cosmos` |
+| PostgreSQL | `Npgsql.EntityFrameworkCore.PostgreSQL` |
+| MySQL | `Pomelo.EntityFrameworkCore.MySql` |
+| MariaDB | `Pomelo.EntityFrameworkCore.MySql` |
+| In-memory (testing) | `Microsoft.EntityFrameworkCore.InMemory` |
+
+Additional community providers are listed in the [Microsoft EF Core providers documentation](https://docs.microsoft.com/ef/core/providers/).
+
+## NuGet packages
+
+All first-party EF Core packages are published to [NuGet.org](https://www.nuget.org/packages/Microsoft.EntityFrameworkCore).
+
+| Package | Purpose |
+|---|---|
+| [`Microsoft.EntityFrameworkCore`](https://www.nuget.org/packages/Microsoft.EntityFrameworkCore) | Core library (pulled in automatically by provider packages) |
+| [`Microsoft.EntityFrameworkCore.SqlServer`](https://www.nuget.org/packages/Microsoft.EntityFrameworkCore.SqlServer) | SQL Server / Azure SQL provider |
+| [`Microsoft.EntityFrameworkCore.Sqlite`](https://www.nuget.org/packages/Microsoft.EntityFrameworkCore.Sqlite) | SQLite provider |
+| [`Microsoft.EntityFrameworkCore.Cosmos`](https://www.nuget.org/packages/Microsoft.EntityFrameworkCore.Cosmos) | Azure Cosmos DB provider |
+| [`Microsoft.EntityFrameworkCore.InMemory`](https://www.nuget.org/packages/Microsoft.EntityFrameworkCore.InMemory) | In-memory provider for testing |
+| [`Microsoft.EntityFrameworkCore.Design`](https://www.nuget.org/packages/Microsoft.EntityFrameworkCore.Design) | Design-time tooling (required for migrations) |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quick start" icon="rocket" href="/quickstart">
+    Build your first EF Core application step by step.
+  </Card>
+  <Card title="Installation" icon="box" href="/installation">
+    Install EF Core and choose the right database provider.
+  </Card>
+</CardGroup>

@@ -1,0 +1,80 @@
+---
+title: 'Database providers'
+description: 'EF Core connects to databases through a provider plugin model. Install the NuGet package for your target database and call the corresponding Use<Provider>() method to configure your DbContext.'
+keywords: ['database provider', 'entity framework core', 'sql server', 'sqlite', 'cosmos', 'in-memory', 'postgresql', 'mysql']
+---
+
+EF Core connects to databases through a provider plugin model. Each provider is a NuGet package that extends EF Core with database-specific behavior, type mappings, query translation, and migrations support. You install the package for your target database and call the corresponding `Use<Provider>()` extension method when configuring your `DbContext`.
+
+## Official Microsoft providers
+
+Microsoft maintains four providers as part of the EF Core repository:
+
+| Provider | NuGet package | Configuration method |
+|---|---|---|
+| SQL Server / Azure SQL | `Microsoft.EntityFrameworkCore.SqlServer` | `UseSqlServer()` |
+| SQLite | `Microsoft.EntityFrameworkCore.Sqlite` | `UseSqlite()` |
+| Azure Cosmos DB | `Microsoft.EntityFrameworkCore.Cosmos` | `UseCosmos()` |
+| In-Memory (testing) | `Microsoft.EntityFrameworkCore.InMemory` | `UseInMemoryDatabase()` |
+
+## Third-party providers
+
+The EF Core provider API is public, and the community maintains providers for many additional databases:
+
+- **PostgreSQL** — [Npgsql.EntityFrameworkCore.PostgreSQL](https://www.nuget.org/packages/Npgsql.EntityFrameworkCore.PostgreSQL) by the Npgsql team
+- **MySQL / MariaDB** — [Pomelo.EntityFrameworkCore.MySql](https://www.nuget.org/packages/Pomelo.EntityFrameworkCore.MySql) by the Pomelo Foundation
+- **Oracle** — [Oracle.EntityFrameworkCore](https://www.nuget.org/packages/Oracle.EntityFrameworkCore) by Oracle
+- **IBM Db2** — [IBM.EntityFrameworkCore](https://www.nuget.org/packages/IBM.EntityFrameworkCore) by IBM
+- **Firebird** — [FirebirdSql.EntityFrameworkCore.Firebird](https://www.nuget.org/packages/FirebirdSql.EntityFrameworkCore.Firebird)
+
+For the full list, see the [EF Core providers documentation](https://learn.microsoft.com/ef/core/providers/).
+
+## Choosing a provider
+
+Consider the following when selecting a provider:
+
+- **Production workloads** — Use a provider backed by a real database engine (SQL Server, PostgreSQL, SQLite, etc.). The in-memory provider does not persist data and lacks relational constraints.
+- **Deployment target** — Azure-hosted apps often use SQL Server or Azure Cosmos DB. Cross-platform apps frequently use SQLite or PostgreSQL.
+- **Schema migrations** — Relational providers support `dotnet ef migrations`. The Cosmos DB provider does not require migrations because Cosmos DB creates containers on demand.
+- **Licensing and cost** — SQL Server requires a license for production; SQLite and PostgreSQL are open source. Cosmos DB is billed by request unit consumption.
+
+## Installation pattern
+
+All providers follow the same two-step installation:
+
+**1. Add the NuGet package:**
+
+```bash
+dotnet add package Microsoft.EntityFrameworkCore.SqlServer
+```
+
+**2. Call the configuration method in `OnConfiguring` or when registering services:**
+
+```csharp
+// OnConfiguring
+protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    => optionsBuilder.UseSqlServer(connectionString);
+
+// Dependency injection
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlServer(connectionString));
+```
+
+The `Use<Provider>()` methods are extension methods on `DbContextOptionsBuilder` defined in each provider package.
+
+## Provider pages
+
+<CardGroup cols={2}>
+  <Card title="SQL Server" href="/providers/sql-server">
+    Connect to SQL Server, Azure SQL, and Azure Synapse Analytics. Includes retry logic, HierarchyId, spatial data, and memory-optimized tables.
+  </Card>
+  <Card title="SQLite" href="/providers/sqlite">
+    Lightweight file-based database. Ideal for local development, mobile apps, and testing. Supports in-memory mode.
+  </Card>
+  <Card title="Azure Cosmos DB" href="/providers/cosmos">
+    Document database provider for Azure Cosmos DB. Models entity types as JSON documents stored in containers.
+  </Card>
+  <Card title="In-Memory" href="/providers/in-memory">
+    Non-persistent in-process database for unit testing and rapid prototyping. Not a replacement for a real database.
+  </Card>
+</CardGroup>

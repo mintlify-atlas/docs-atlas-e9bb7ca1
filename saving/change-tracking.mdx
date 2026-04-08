@@ -1,0 +1,199 @@
+---
+title: 'Change tracking'
+description: 'Understand how EF Core tracks entity state, detect changes, iterate tracked entries, and control tracking behavior for read-only scenarios.'
+---
+
+EF Core maintains a change tracker inside each `DbContext` instance. When you load entities from the database or call `db.Add()`, the context begins tracking those entities. Before `SaveChanges()` runs, EF Core inspects the tracked entities and produces the SQL needed to synchronize the database with the current in-memory state.
+
+## How EF Core detects changes
+
+EF Core uses one of two mechanisms to detect that a property value has changed:
+
+**Snapshot change detection** (default)  
+When an entity is first tracked, EF Core stores a snapshot of its original property values. When `DetectChanges()` is called — automatically before `SaveChanges()`, `Entries()`, and similar operations — EF Core compares the current values against the snapshot. Any differences are recorded as modifications.
+
+**Notification entities**  
+Entities that implement `INotifyPropertyChanged` or are generated as proxy types notify the change tracker immediately whenever a property is set, eliminating the need for periodic snapshot comparisons.
+
+## Entity states
+
+Every tracked entity is assigned one of the following states, defined in `Microsoft.EntityFrameworkCore.EntityState`:
+
+| State | Meaning |
+|---|---|
+| `Detached` | Not being tracked by the context. |
+| `Unchanged` | Tracked and exists in the database. No property values have changed. |
+| `Modified` | Tracked and exists in the database. One or more property values have been modified. |
+| `Deleted` | Tracked and exists in the database. Marked for deletion on next `SaveChanges()`. |
+| `Added` | Tracked but does not yet exist in the database. Will be inserted on next `SaveChanges()`. |
+
+State transitions happen automatically as you call `Add()`, `Remove()`, `Update()`, and as properties are modified on tracked entities.
+
+## Reading and setting entity state
+
+Use `db.Entry(entity)` to obtain an `EntityEntry` for any entity, then read or set its `State` property:
+
+```csharp
+var blog = db.Blogs.Single(b => b.BlogId == 1);
+
+// Read the current state.
+EntityState state = db.Entry(blog).State; // EntityState.Unchanged
+
+// Modify a property — EF Core will detect this before SaveChanges.
+blog.Url = "https://example.com/new";
+
+// After DetectChanges runs, state becomes Modified.
+state = db.Entry(blog).State; // EntityState.Modified
+```
+
+You can also set the state directly:
+
+```csharp
+// Force a detached entity into the Modified state without loading it first.
+var blog = new Blog { BlogId = 1, Url = "https://example.com/updated" };
+db.Entry(blog).State = EntityState.Modified;
+db.SaveChanges(); // issues an UPDATE
+```
+
+## Iterating tracked entities with ChangeTracker.Entries()
+
+`db.ChangeTracker.Entries()` returns an `EntityEntry` for every entity currently tracked by the context. This is useful for auditing, bulk state changes, or logging.
+
+```csharp
+// Inspect all tracked entities.
+foreach (var entry in db.ChangeTracker.Entries())
+{
+    Console.WriteLine($"{entry.Entity.GetType().Name}: {entry.State}");
+}
+```
+
+Filter by type using the generic overload:
+
+```csharp
+foreach (var entry in db.ChangeTracker.Entries<Blog>())
+{
+    if (entry.State == EntityState.Modified)
+    {
+        Console.WriteLine($"Blog {entry.Entity.BlogId} was modified.");
+    }
+}
+```
+
+<Note>
+  `Entries()` calls `DetectChanges()` internally before returning results. If you call it in a tight loop or on a context tracking many entities, consider temporarily disabling `AutoDetectChangesEnabled` and calling `DetectChanges()` yourself at an appropriate point. Always materialize the result with `.ToList()` before iterating if you plan to modify entity state during the loop, to avoid an `InvalidOperationException` from collection modification.
+</Note>
+
+## DetectChanges() and automatic invocation
+
+`ChangeTracker.DetectChanges()` scans all tracked entity instances and compares their current property values to the stored snapshots.
+
+EF Core calls it automatically before:
+- `SaveChanges()` / `SaveChangesAsync()`
+- `ChangeTracker.Entries()` and `ChangeTracker.Entries<T>()`
+- `ChangeTracker.HasChanges()`
+- `db.Entry(entity)` (for individual entity detection)
+
+You can also call it manually:
+
+```csharp
+db.ChangeTracker.DetectChanges();
+```
+
+## AutoDetectChangesEnabled
+
+`ChangeTracker.AutoDetectChangesEnabled` controls whether EF Core calls `DetectChanges()` automatically. It defaults to `true`.
+
+```csharp
+// Disable automatic detection for a performance-sensitive batch operation.
+db.ChangeTracker.AutoDetectChangesEnabled = false;
+
+foreach (var blog in blogs)
+{
+    blog.Rating += 1;
+}
+
+// Manually detect changes once before saving.
+db.ChangeTracker.DetectChanges();
+db.SaveChanges();
+
+db.ChangeTracker.AutoDetectChangesEnabled = true;
+```
+
+<Note>
+  Disabling `AutoDetectChangesEnabled` can significantly improve performance when modifying large numbers of already-tracked entities in a loop. If you disable it, you **must** call `DetectChanges()` before `SaveChanges()` or changes may be silently dropped.
+</Note>
+
+## Detaching entities
+
+Set an entity's state to `Detached` to stop the context from tracking it. The entity remains in memory but EF Core will no longer include it in `SaveChanges()`.
+
+```csharp
+var blog = db.Blogs.Single(b => b.BlogId == 1);
+
+db.Entry(blog).State = EntityState.Detached;
+
+// Any further changes to `blog` will not be persisted.
+blog.Url = "https://example.com/ignored";
+db.SaveChanges(); // does not UPDATE this entity
+```
+
+## No-tracking queries for read-only scenarios
+
+When you only need to read data and do not intend to save changes, use `AsNoTracking()` to skip the overhead of snapshot creation and change tracking entirely.
+
+<Tabs>
+  <Tab title="Per query">
+
+```csharp
+var blogs = db.Blogs
+    .AsNoTracking()
+    .Where(b => b.Rating > 3)
+    .ToList();
+```
+
+  </Tab>
+  <Tab title="Context-wide default">
+
+```csharp
+// All queries on this context instance will be no-tracking by default.
+db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+
+var blogs = db.Blogs.Where(b => b.Rating > 3).ToList();
+```
+
+  </Tab>
+</Tabs>
+
+No-tracking queries return entity instances that are in the `Detached` state and cannot be passed to `SaveChanges()` to persist modifications unless you explicitly attach them first.
+
+<AccordionGroup>
+  <Accordion title="Cascade delete timing">
+
+    When a principal entity is deleted, EF Core can automatically set dependent entities to `Deleted` as well, depending on the configured `DeleteBehavior`. The timing of this cascade is controlled by `ChangeTracker.CascadeDeleteTiming` and `ChangeTracker.DeleteOrphansTiming`, both of which default to `CascadeTiming.Immediate`.
+
+    ```csharp
+    // Defer cascades until SaveChanges is called.
+    db.ChangeTracker.CascadeDeleteTiming = CascadeTiming.OnSaveChanges;
+    db.ChangeTracker.DeleteOrphansTiming = CascadeTiming.OnSaveChanges;
+    ```
+
+    Available values are `CascadeTiming.Immediate`, `CascadeTiming.OnSaveChanges`, and `CascadeTiming.Never`.
+
+  </Accordion>
+  <Accordion title="TrackGraph for disconnected scenarios">
+
+    When working with disconnected entity graphs — for example, entities deserialized from JSON in a web API request — use `ChangeTracker.TrackGraph()` to walk the object graph and set the appropriate state on each node:
+
+    ```csharp
+    db.ChangeTracker.TrackGraph(rootBlog, node =>
+    {
+        node.Entry.State = node.Entry.IsKeySet
+            ? EntityState.Modified
+            : EntityState.Added;
+    });
+
+    db.SaveChanges();
+    ```
+
+  </Accordion>
+</AccordionGroup>

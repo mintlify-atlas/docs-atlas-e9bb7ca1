@@ -1,0 +1,234 @@
+---
+title: 'Performance'
+description: 'Optimize EF Core applications with compiled queries, no-tracking queries, DbContext pooling, bulk operations, and split queries.'
+keywords: ['performance', 'compiled queries', 'AsNoTracking', 'DbContext pooling', 'ExecuteUpdateAsync', 'ExecuteDeleteAsync', 'split queries', 'bulk operations']
+---
+
+EF Core includes several features that can meaningfully reduce latency and memory allocations in high-throughput applications. The right combination of techniques depends on your workload—profile first before applying optimizations.
+
+## Compiled queries
+
+EF Core translates LINQ queries to SQL at runtime, and this translation has a cost. `EF.CompileQuery()` and `EF.CompileAsyncQuery()` let you pay that cost once at startup and reuse the compiled delegate across all subsequent executions.
+
+### When to use compiled queries
+
+Compiled queries are worthwhile for queries that:
+
+- Execute frequently (hot paths in an application)
+- Have a stable shape that doesn't change between calls
+- Take parameters that vary per call
+
+### EF.CompileQuery
+
+`EF.CompileQuery()` returns a delegate that accepts a `DbContext` instance and optional parameters:
+
+```csharp
+private static readonly Func<AppDbContext, int, Product?> GetProductById =
+    EF.CompileQuery((AppDbContext context, int id) =>
+        context.Products.SingleOrDefault(p => p.Id == id));
+```
+
+Invoke the compiled delegate directly, passing the context and any parameters:
+
+```csharp
+var product = GetProductById(context, 42);
+```
+
+### EF.CompileAsyncQuery
+
+For async usage, use `EF.CompileAsyncQuery()`:
+
+```csharp
+private static readonly Func<AppDbContext, int, IAsyncEnumerable<Product>> GetProductsByCategory =
+    EF.CompileAsyncQuery((AppDbContext context, int categoryId) =>
+        context.Products.Where(p => p.CategoryId == categoryId));
+```
+
+Enumerate the result using `await foreach`:
+
+```csharp
+await foreach (var product in GetProductsByCategory(context, categoryId))
+{
+    // process product
+}
+```
+
+<Tip>
+  Store compiled query delegates as `static readonly` fields so they are created once per application lifetime.
+</Tip>
+
+## No-tracking queries
+
+By default, EF Core tracks all entities returned from queries so that changes can be detected and saved. For read-only scenarios, this tracking overhead can be eliminated.
+
+### AsNoTracking
+
+Call `AsNoTracking()` on a query to skip change tracking for returned entities:
+
+```csharp
+var products = await context.Products
+    .AsNoTracking()
+    .Where(p => p.IsActive)
+    .ToListAsync();
+```
+
+<Tip>
+  Use `AsNoTracking()` for any query where you don't intend to modify and save the returned entities. It avoids allocation of change tracking snapshots and the cost of identity resolution.
+</Tip>
+
+### AsNoTrackingWithIdentityResolution
+
+`AsNoTracking()` does not perform identity resolution, which means the same entity may appear as multiple distinct object instances if it is referenced more than once in the result set. Use `AsNoTrackingWithIdentityResolution()` when you need no-tracking behavior but still want a single object instance per entity:
+
+```csharp
+var orders = await context.Orders
+    .AsNoTrackingWithIdentityResolution()
+    .Include(o => o.Customer)
+    .ToListAsync();
+```
+
+### Setting the default globally
+
+Set the default tracking behavior for all queries on a context using `UseQueryTrackingBehavior()` in options:
+
+```csharp
+optionsBuilder.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
+```
+
+## DbContext pooling
+
+`AddDbContextPool` reuses `DbContext` instances from a pool rather than creating and disposing a new one for each scope. This reduces garbage collection pressure and allocation overhead.
+
+```csharp
+builder.Services.AddDbContextPool<AppDbContext>(options =>
+    options.UseSqlServer(connectionString));
+```
+
+The default pool size is 1024. When the pool is exhausted, new instances are created normally.
+
+<Tip>
+  Only enable DbContext pooling after measuring actual performance gains. For most applications, the improvement is small. Pooling adds constraints: `OnConfiguring()` is not called, and the context configuration must remain constant.
+</Tip>
+
+## Batching inserts and updates
+
+EF Core automatically batches multiple `INSERT` and `UPDATE` statements from a single `SaveChanges()` or `SaveChangesAsync()` call into fewer round trips. This behavior is on by default—call `SaveChanges()` once after making all your changes rather than calling it multiple times in a loop.
+
+```csharp
+// Good: all inserts sent in batches in one round trip
+context.Products.AddRange(newProducts);
+await context.SaveChangesAsync();
+
+// Avoid: each SaveChanges triggers a separate round trip
+foreach (var product in newProducts)
+{
+    context.Products.Add(product);
+    await context.SaveChangesAsync(); // separate round trip per item
+}
+```
+
+## Bulk operations with ExecuteUpdateAsync and ExecuteDeleteAsync
+
+EF Core 7 introduced `ExecuteUpdateAsync()` and `ExecuteDeleteAsync()`, which translate directly to `UPDATE` and `DELETE` SQL without loading entities into memory or going through the change tracker. These are significantly faster for bulk modifications.
+
+### ExecuteDeleteAsync
+
+Delete all entities matching a predicate in a single SQL statement:
+
+```csharp
+await context.Products
+    .Where(p => !p.IsActive)
+    .ExecuteDeleteAsync();
+```
+
+### ExecuteUpdateAsync
+
+Update properties on all matching entities:
+
+```csharp
+await context.Products
+    .Where(p => p.CategoryId == categoryId)
+    .ExecuteUpdateAsync(setters => setters
+        .SetProperty(p => p.IsActive, false)
+        .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
+```
+
+<Warning>
+  `ExecuteUpdateAsync` and `ExecuteDeleteAsync` bypass the change tracker. EF Core will not detect these changes automatically—related entities in memory may be stale after execution.
+</Warning>
+
+## Split queries vs single queries
+
+When loading related data with multiple `Include()` calls, EF Core by default generates a single SQL query with JOINs. For collections, this can result in a **Cartesian explosion**: the result set rows multiply for each included collection, leading to large data transfers.
+
+Split queries address this by executing one SQL statement per collection navigation:
+
+```csharp
+var orders = await context.Orders
+    .Include(o => o.Lines)
+    .Include(o => o.Tags)
+    .AsSplitQuery()
+    .ToListAsync();
+```
+
+### Comparison
+
+| | Single query | Split query |
+|---|---|---|
+| Round trips | 1 | N (one per collection) |
+| Cartesian explosion | Yes, for multi-collection includes | No |
+| Consistency | Single transaction snapshot | Multiple reads; may observe intermediate state |
+
+<Tip>
+  Use `AsSplitQuery()` when you include more than one collection navigation and the result set size becomes a concern. For simple includes of a single collection or reference navigations, the default single query is usually preferable.
+</Tip>
+
+### Setting split query as the default
+
+Set split query behavior globally on the context:
+
+```csharp
+optionsBuilder.UseSqlServer(
+    connectionString,
+    sqlOptions => sqlOptions.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery));
+```
+
+## Additional tips
+
+<AccordionGroup>
+  <Accordion title="Select only the columns you need">
+    Use `Select()` to project to a DTO or anonymous type instead of loading full entity graphs:
+
+    ```csharp
+    var names = await context.Products
+        .Where(p => p.IsActive)
+        .Select(p => new { p.Id, p.Name })
+        .ToListAsync();
+    ```
+
+    This reduces the amount of data transferred from the database and avoids materializing unused properties.
+  </Accordion>
+
+  <Accordion title="Avoid N+1 queries">
+    Use `Include()` or explicit `Select()` projections to load related data in the same query rather than triggering additional queries per entity:
+
+    ```csharp
+    // Loads orders and their lines in one query
+    var orders = await context.Orders
+        .Include(o => o.Lines)
+        .ToListAsync();
+    ```
+  </Accordion>
+
+  <Accordion title="Use pagination">
+    Always paginate large result sets with `Skip()` and `Take()` to limit the rows fetched:
+
+    ```csharp
+    var page = await context.Products
+        .OrderBy(p => p.Name)
+        .Skip(pageIndex * pageSize)
+        .Take(pageSize)
+        .ToListAsync();
+    ```
+  </Accordion>
+</AccordionGroup>

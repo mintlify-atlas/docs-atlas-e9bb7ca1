@@ -1,0 +1,120 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "Entity Framework Core",
+  "projectDescription": "EF Core is a modern object-database mapper for .NET that supports LINQ queries, change tracking, updates, and schema migrations across multiple database providers.",
+  "theme": "maple",
+  "primaryColor": "#04a4ec",
+  "lightColor": "#bcbc04",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Data Modeling",
+            "pages": [
+              "modeling/entity-types",
+              "modeling/relationships",
+              "modeling/keys-and-indexes",
+              "modeling/value-conversions"
+            ]
+          },
+          {
+            "group": "Querying Data",
+            "pages": [
+              "querying/basic-queries",
+              "querying/filtering-sorting",
+              "querying/loading-related-data",
+              "querying/raw-sql"
+            ]
+          },
+          {
+            "group": "Saving Data",
+            "pages": [
+              "saving/basic-save",
+              "saving/change-tracking",
+              "saving/transactions-and-concurrency"
+            ]
+          },
+          {
+            "group": "Migrations",
+            "pages": [
+              "migrations/overview",
+              "migrations/managing-migrations",
+              "migrations/applying-migrations"
+            ]
+          },
+          {
+            "group": "Advanced Topics",
+            "pages": [
+              "advanced/dbcontext-configuration",
+              "advanced/performance",
+              "advanced/testing"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Providers & Tools",
+        "groups": [
+          {
+            "group": "Database Providers",
+            "pages": [
+              "providers/overview",
+              "providers/sql-server",
+              "providers/sqlite",
+              "providers/cosmos",
+              "providers/in-memory"
+            ]
+          },
+          {
+            "group": "CLI Tools",
+            "pages": [
+              "tools/dotnet-ef",
+              "tools/scaffolding"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "LINQ query translation to SQL across multiple database providers",
+    "Automatic change tracking with unit-of-work pattern",
+    "Schema migrations via dotnet-ef CLI tool",
+    "Fluent API and data annotations for entity modeling",
+    "Lazy, eager, and explicit loading of related data",
+    "Support for SQL Server, SQLite, Azure Cosmos DB, PostgreSQL, MySQL, and more",
+    "DbContext pooling for high-performance scenarios",
+    "Compiled queries for repeated query optimization",
+    "Raw SQL and stored procedure support",
+    "Reverse-engineering (scaffolding) from existing databases"
+  ],
+  "publicApiSurface": [
+    "DbContext",
+    "DbSet<TEntity>",
+    "ModelBuilder",
+    "DbContextOptionsBuilder",
+    "DbContextOptions<TContext>",
+    "ChangeTracker",
+    "EntityEntry<TEntity>",
+    "MigrationBuilder",
+    "IEntityTypeConfiguration<TEntity>",
+    "ModelConfigurationBuilder",
+    "DatabaseFacade",
+    "IDbContextFactory<TContext>",
+    "PooledDbContextFactory<TContext>",
+    "ValueComparer<T>",
+    "EntityFrameworkQueryableExtensions",
+    "EntityFrameworkServiceCollectionExtensions"
+  ]
+}

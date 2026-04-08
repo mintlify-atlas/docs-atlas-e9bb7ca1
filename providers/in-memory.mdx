@@ -1,0 +1,113 @@
+---
+title: 'In-Memory provider'
+description: 'Configure EF Core to use the in-memory database provider for unit testing and prototyping. Not a replacement for a real database in production.'
+keywords: ['in-memory', 'inmemory', 'entity framework core', 'useinmemorydatabase', 'testing', 'unit test', 'prototyping']
+---
+
+The in-memory provider is a non-persistent, in-process database for EF Core. It stores data as .NET objects in memory rather than writing to disk or making network calls. This makes it fast to set up in tests and useful for early prototyping, but it does not replicate the behavior of a real database engine.
+
+<Warning>
+The in-memory provider is **not** a drop-in replacement for a real database in production or integration testing. It does not enforce relational constraints, does not support transactions, and does not execute SQL. Tests that pass against the in-memory provider may fail against a real database, and vice versa. For tests that need relational behavior, use [SQLite in-memory mode](/providers/sqlite) instead.
+</Warning>
+
+## Installation
+
+```bash
+dotnet add package Microsoft.EntityFrameworkCore.InMemory
+```
+
+## Configuration
+
+```csharp
+protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    => optionsBuilder.UseInMemoryDatabase("MyDatabase");
+```
+
+Or with dependency injection:
+
+```csharp
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseInMemoryDatabase("MyDatabase"));
+```
+
+The name passed to `UseInMemoryDatabase()` scopes the database. All `DbContext` instances configured with the same name share the same in-memory store within the same service provider.
+
+## When to use
+
+The in-memory provider is appropriate for:
+
+- **Unit tests** that need to verify EF Core query logic without connecting to a database
+- **Rapid prototyping** where you want to run code before setting up a database
+- **Demonstrations and samples** that should work without any external dependencies
+
+It is not appropriate for:
+
+- Integration tests (use a real database or SQLite in-memory)
+- Any production workload
+- Testing behavior that depends on database-level constraints, transactions, or SQL features
+
+## Limitations
+
+| Feature | In-memory behavior |
+|---|---|
+| **Transactions** | Ignored with a warning (`InMemoryEventId.TransactionIgnoredWarning`). Code that calls `BeginTransaction()` or relies on transaction rollback will not behave as expected. |
+| **Relational constraints** | Not enforced. Foreign key violations, unique constraint violations, and NOT NULL violations on nullable properties are not caught. |
+| **SQL queries** | `FromSql()`, `ExecuteSql()`, and raw SQL methods throw because there is no SQL engine. |
+| **Concurrency tokens** | Basic support only. Row-version–based optimistic concurrency is not enforced. |
+| **Cascade deletes** | Handled in memory by EF Core's change tracker, not the database. Behavior may differ from a real database when entities are not tracked. |
+| **Migrations** | Not applicable. The in-memory database is created automatically when first used. |
+
+## Sharing databases across DbContext instances
+
+By default, the in-memory database is shared across all `DbContext` instances that use the same name **within the same service provider**. When you create `DbContext` instances with `new` in tests (outside of a DI container), each instance may connect to a separate store.
+
+To share a single in-memory database across multiple service providers or test classes, pass a shared `InMemoryDatabaseRoot`:
+
+```csharp
+private static readonly InMemoryDatabaseRoot _root = new();
+
+services.AddDbContext<AppDbContext>(options =>
+    options.UseInMemoryDatabase("TestDb", _root));
+```
+
+## Resetting the database between tests
+
+To start each test with an empty database, either use a unique database name per test or call `EnsureDeleted()` before `EnsureCreated()`:
+
+```csharp
+// Option 1: unique name per test
+options.UseInMemoryDatabase(Guid.NewGuid().ToString());
+
+// Option 2: delete and recreate
+await context.Database.EnsureDeletedAsync();
+await context.Database.EnsureCreatedAsync();
+```
+
+## Example: testing a repository
+
+```csharp
+public class OrderRepositoryTests
+{
+    private AppDbContext CreateContext()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        return new AppDbContext(options);
+    }
+
+    [Fact]
+    public async Task GetOrder_ReturnsOrder_WhenExists()
+    {
+        await using var context = CreateContext();
+        context.Orders.Add(new Order { Id = 1, CustomerId = "cust-1" });
+        await context.SaveChangesAsync();
+
+        var repo = new OrderRepository(context);
+        var order = await repo.GetOrderAsync(1);
+
+        Assert.NotNull(order);
+        Assert.Equal("cust-1", order.CustomerId);
+    }
+}
+```

@@ -1,0 +1,314 @@
+---
+title: 'dotnet-ef CLI'
+description: 'Reference for the dotnet-ef command-line tool: installation, updating, and all commands for managing migrations, databases, and DbContext types.'
+keywords: ['ef core', 'dotnet ef', 'cli', 'migrations', 'scaffolding', 'dbcontext', 'command-line tools']
+---
+
+The `dotnet-ef` tool is a cross-platform .NET global tool that provides design-time commands for EF Core. You use it to manage migrations, apply schema changes to a database, scaffold a `DbContext` from an existing database, and generate compiled model artifacts.
+
+## Installation
+
+<Steps>
+  <Step title="Install the tool">
+    Install `dotnet-ef` as a global tool using the .NET CLI:
+
+    ```bash
+    dotnet tool install --global dotnet-ef
+    ```
+  </Step>
+  <Step title="Add the design package">
+    Each project that uses `dotnet-ef` commands must reference `Microsoft.EntityFrameworkCore.Design`:
+
+    ```bash
+    dotnet add package Microsoft.EntityFrameworkCore.Design
+    ```
+
+    <Note>
+    `Microsoft.EntityFrameworkCore.Design` is a development-only dependency. Mark it with `PrivateAssets="all"` in your project file to prevent it from being included in published output.
+
+    ```xml
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="9.0.0">
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    ```
+    </Note>
+  </Step>
+  <Step title="Verify the installation">
+    Run the following command to confirm that the tool is installed and show available commands:
+
+    ```bash
+    dotnet ef
+    ```
+
+    You should see the EF Core ASCII art header and a list of available command groups.
+  </Step>
+</Steps>
+
+## Updating
+
+To update an existing installation to the latest version:
+
+```bash
+dotnet tool update --global dotnet-ef
+```
+
+## Global options
+
+These options are available on every `dotnet-ef` command:
+
+| Option | Description |
+|---|---|
+| `-p\|--project <PROJECT>` | The project to use. Defaults to the current working directory. |
+| `-s\|--startup-project <PROJECT>` | The startup project to use. Defaults to the current working directory. |
+| `--framework <FRAMEWORK>` | The target framework. Defaults to the first one in the project. |
+| `--configuration <CONFIGURATION>` | The configuration to use. |
+| `--runtime <RUNTIME_IDENTIFIER>` | The runtime to use. |
+| `--no-build` | Don't build the project. Intended to be used when the build is up-to-date. |
+| `-v\|--verbose` | Show verbose output. |
+| `--no-color` | Don't colorize output. |
+| `--prefix-output` | Prefix output with level. |
+
+<Tip>
+Use `--project` and `--startup-project` together when your `DbContext` lives in a class library but the startup configuration (connection string, DI registration) is in a separate web or console project.
+</Tip>
+
+---
+
+## dotnet ef migrations
+
+Commands to manage migrations.
+
+### migrations add
+
+Adds a new migration.
+
+```bash
+dotnet ef migrations add <NAME> [options]
+```
+
+| Option | Short | Description |
+|---|---|---|
+| `--output-dir <PATH>` | `-o` | The directory to put files in. Paths are relative to the project directory. Defaults to `Migrations`. |
+| `--namespace <NAMESPACE>` | `-n` | The namespace to use. Matches the directory by default. |
+| `--context <DBCONTEXT>` | `-c` | The `DbContext` to use. |
+
+**Example:**
+
+```bash
+dotnet ef migrations add AddProductPrice --context ShopContext
+```
+
+### migrations remove
+
+Removes the last migration.
+
+```bash
+dotnet ef migrations remove [options]
+```
+
+| Option | Short | Description |
+|---|---|---|
+| `--context <DBCONTEXT>` | `-c` | The `DbContext` to use. |
+| `--force` | `-f` | Revert the migration if it has been applied to the database. |
+| `--offline` | | Remove the migration without connecting to the database. |
+
+<Warning>
+`migrations remove` deletes the most recently added migration file and reverts the model snapshot. If the migration has already been applied to a database, roll it back first with `dotnet ef database update <PreviousMigration>` or use `--force`.
+</Warning>
+
+### migrations list
+
+Lists available migrations and their applied status.
+
+```bash
+dotnet ef migrations list [options]
+```
+
+| Option | Short | Description |
+|---|---|---|
+| `--context <DBCONTEXT>` | `-c` | The `DbContext` to use. |
+| `--connection <CONNECTION>` | | The connection string to the database. Defaults to the one specified in `AddDbContext` or `OnConfiguring`. |
+| `--no-connect` | | Don't connect to the database. |
+| `--json` | | Show JSON output. Use with `--prefix-output` to parse programmatically. |
+
+### migrations script
+
+Generates a SQL script from migrations.
+
+```bash
+dotnet ef migrations script [FROM] [TO] [options]
+```
+
+`FROM` defaults to `0` (the initial database). `TO` defaults to the last migration.
+
+| Option | Short | Description |
+|---|---|---|
+| `--output <FILE>` | `-o` | The file to write the result to. |
+| `--idempotent` | `-i` | Generate a script that can be used on a database at any migration. |
+| `--no-transactions` | | Don't generate SQL transaction statements. |
+| `--context <DBCONTEXT>` | `-c` | The `DbContext` to use. |
+
+**Example — idempotent script for all migrations:**
+
+```bash
+dotnet ef migrations script --idempotent --output schema.sql
+```
+
+### migrations bundle
+
+Creates an executable to update the database.
+
+```bash
+dotnet ef migrations bundle [options]
+```
+
+| Option | Short | Description |
+|---|---|---|
+| `--output <FILE>` | `-o` | The path of executable file to create. |
+| `--runtime <RUNTIME_IDENTIFIER>` | `-r` | The target runtime to bundle for. |
+| `--self-contained` | | Also bundle the .NET runtime so it doesn't need to be installed on the machine. |
+| `--context <DBCONTEXT>` | `-c` | The `DbContext` to use. |
+| `--force` | `-f` | Overwrite existing files. |
+
+### migrations has-pending-model-changes
+
+Checks if any changes have been made to the model since the last migration.
+
+```bash
+dotnet ef migrations has-pending-model-changes [options]
+```
+
+| Option | Short | Description |
+|---|---|---|
+| `--context <DBCONTEXT>` | `-c` | The `DbContext` to use. |
+
+---
+
+## dotnet ef database
+
+Commands to manage the database.
+
+### database update
+
+Updates the database to the last migration or to a specified migration.
+
+```bash
+dotnet ef database update [MIGRATION] [options]
+```
+
+`MIGRATION` can be a migration name or ID. Pass `0` to revert all migrations.
+
+| Option | Short | Description |
+|---|---|---|
+| `--connection <CONNECTION>` | | The connection string to the database. Defaults to the one specified in `AddDbContext` or `OnConfiguring`. |
+| `--context <DBCONTEXT>` | `-c` | The `DbContext` to use. |
+
+**Examples:**
+
+```bash
+# Apply all pending migrations
+dotnet ef database update
+
+# Apply up to a specific migration
+dotnet ef database update AddProductPrice
+
+# Revert all migrations
+dotnet ef database update 0
+```
+
+### database drop
+
+Drops the database.
+
+```bash
+dotnet ef database drop [options]
+```
+
+| Option | Short | Description |
+|---|---|---|
+| `--force` | `-f` | Don't confirm. |
+| `--dry-run` | | Show which database would be dropped, but don't drop it. |
+| `--context <DBCONTEXT>` | `-c` | The `DbContext` to use. |
+
+<Warning>
+`database drop` is destructive and cannot be undone. Use `--dry-run` to preview which database would be affected before committing.
+</Warning>
+
+---
+
+## dotnet ef dbcontext
+
+Commands to manage `DbContext` types.
+
+### dbcontext scaffold
+
+Scaffolds a `DbContext` and entity types for a database. See [Database scaffolding](/tools/scaffolding) for full details and options.
+
+```bash
+dotnet ef dbcontext scaffold <CONNECTION> <PROVIDER> [options]
+```
+
+### dbcontext info
+
+Gets information about a `DbContext` type.
+
+```bash
+dotnet ef dbcontext info [options]
+```
+
+| Option | Short | Description |
+|---|---|---|
+| `--context <DBCONTEXT>` | `-c` | The `DbContext` to use. |
+| `--connection <CONNECTION>` | | The connection string to the database. Defaults to the one specified in `AddDbContext` or `OnConfiguring`. |
+| `--json` | | Show JSON output. Use with `--prefix-output` to parse programmatically. |
+
+### dbcontext list
+
+Lists available `DbContext` types.
+
+```bash
+dotnet ef dbcontext list [options]
+```
+
+| Option | Short | Description |
+|---|---|---|
+| `--json` | | Show JSON output. Use with `--prefix-output` to parse programmatically. |
+
+### dbcontext optimize
+
+Generates a compiled version of the model used by the `DbContext`.
+
+```bash
+dotnet ef dbcontext optimize [options]
+```
+
+| Option | Short | Description |
+|---|---|---|
+| `--output-dir <PATH>` | `-o` | The directory to put files in. Paths are relative to the project directory. |
+| `--namespace <NAMESPACE>` | `-n` | The namespace of the generated model. |
+| `--context <DBCONTEXT>` | `-c` | The `DbContext` to use. |
+| `--suffix <SUFFIX>` | | The suffix to attach to the name of all the generated files. |
+| `--no-scaffold` | | Don't generate a compiled model. |
+| `--precompile-queries` | | Generate precompiled queries. |
+| `--nativeaot` | | Generate additional code in the compiled model required for NativeAOT compilation and precompiled queries (experimental). |
+
+### dbcontext script
+
+Generates a SQL script from the `DbContext`. Bypasses any migrations.
+
+```bash
+dotnet ef dbcontext script [options]
+```
+
+| Option | Short | Description |
+|---|---|---|
+| `--output <FILE>` | `-o` | The file to write the result to. |
+| `--context <DBCONTEXT>` | `-c` | The `DbContext` to use. |
+
+---
+
+## Next steps
+
+- [Database scaffolding](/tools/scaffolding) — generate a `DbContext` and entity classes from an existing database
+- [Migrations overview](/migrations/overview) — learn how EF Core migrations work
+- [Managing migrations](/migrations/managing-migrations) — create, list, remove, and customize migrations

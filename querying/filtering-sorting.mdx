@@ -1,0 +1,154 @@
+---
+title: 'Filtering and sorting'
+description: 'How to filter, sort, and page query results in EF Core using Where, OrderBy, Skip, Take, Distinct, GroupBy, and EF.Functions.'
+keywords: ['ef core', 'where', 'filter', 'orderby', 'sorting', 'pagination', 'skip', 'take', 'groupby', 'distinct', 'ef.functions']
+---
+
+EF Core translates standard LINQ operators to SQL. You compose operators on a `DbSet` or any intermediate `IQueryable<T>` — nothing executes until you call a terminating method such as `ToListAsync()`.
+
+## Filtering with `Where`
+
+Pass a lambda predicate to `Where` to add a `WHERE` clause to the generated SQL.
+
+```csharp
+List<Blog> active = await db.Blogs
+    .Where(b => b.IsActive)
+    .ToListAsync();
+```
+
+Chain multiple `Where` calls — each one adds an additional `AND` condition:
+
+```csharp
+List<Post> recent = await db.Posts
+    .Where(p => p.IsPublished)
+    .Where(p => p.PublishedAt >= DateTime.UtcNow.AddDays(-30))
+    .ToListAsync();
+```
+
+## String operations
+
+Standard .NET string methods are translated to their SQL equivalents.
+
+```csharp
+// Translated to: WHERE Title LIKE '%ef core%'
+List<Post> efPosts = await db.Posts
+    .Where(p => p.Title.Contains("ef core"))
+    .ToListAsync();
+
+// Translated to: WHERE Slug LIKE 'getting-started%'
+List<Post> gettingStarted = await db.Posts
+    .Where(p => p.Slug.StartsWith("getting-started"))
+    .ToListAsync();
+
+// Translated to: WHERE Slug LIKE '%.html'
+List<Post> htmlSlugs = await db.Posts
+    .Where(p => p.Slug.EndsWith(".html"))
+    .ToListAsync();
+```
+
+## Null handling
+
+LINQ equality is translated to SQL `IS NULL` / `IS NOT NULL` when compared against `null`.
+
+```csharp
+// Posts with no assigned author.
+List<Post> unassigned = await db.Posts
+    .Where(p => p.AuthorId == null)
+    .ToListAsync();
+
+// Posts that have an assigned author.
+List<Post> assigned = await db.Posts
+    .Where(p => p.AuthorId != null)
+    .ToListAsync();
+```
+
+<Note>
+Nullable value types behave as expected. EF Core generates correct `IS NULL` comparisons; you don't need to call `.HasValue` explicitly in most cases.
+</Note>
+
+## Sorting
+
+Use `OrderBy` and `OrderByDescending` for the primary sort, then chain `ThenBy` and `ThenByDescending` for secondary sorts.
+
+```csharp
+List<Post> posts = await db.Posts
+    .OrderByDescending(p => p.PublishedAt)
+    .ThenBy(p => p.Title)
+    .ToListAsync();
+```
+
+<Tip>
+Always apply at least one stable sort before calling `Skip` and `Take`. Without a deterministic ordering, the database is free to return rows in any order, which makes pagination unreliable.
+</Tip>
+
+## Pagination with `Skip` and `Take`
+
+Use `Skip` and `Take` together to implement offset-based pagination.
+
+```csharp
+int pageNumber = 2;
+int pageSize = 20;
+
+List<Post> page = await db.Posts
+    .OrderByDescending(p => p.PublishedAt)
+    .Skip((pageNumber - 1) * pageSize)
+    .Take(pageSize)
+    .ToListAsync();
+```
+
+## Removing duplicates with `Distinct`
+
+`Distinct` maps to `SELECT DISTINCT` in SQL.
+
+```csharp
+List<string> categories = await db.Posts
+    .Select(p => p.Category)
+    .Distinct()
+    .ToListAsync();
+```
+
+## Grouping with `GroupBy`
+
+`GroupBy` translates to `GROUP BY`. Use it with aggregate projections to compute per-group values.
+
+```csharp
+var countsByCategory = await db.Posts
+    .GroupBy(p => p.Category)
+    .Select(g => new
+    {
+        Category = g.Key,
+        Count = g.Count(),
+        TotalViews = g.Sum(p => p.ViewCount)
+    })
+    .ToListAsync();
+```
+
+<Note>
+EF Core requires that `GroupBy` queries end with a `Select` projection that can be translated to SQL. Attempting to materialize a `GroupBy` result without projecting it will throw an exception.
+</Note>
+
+## `EF.Functions` for database-specific operations
+
+`EF.Functions` exposes methods that translate to native SQL functions. These methods cannot be called outside of a LINQ query — they have no in-memory implementation.
+
+### `EF.Functions.Like`
+
+Use `EF.Functions.Like` when you need SQL `LIKE` pattern matching with explicit wildcards (`%`, `_`).
+
+```csharp
+List<Blog> blogs = await db.Blogs
+    .Where(b => EF.Functions.Like(b.Url, "%example%"))
+    .ToListAsync();
+```
+
+This is useful when `Contains`, `StartsWith`, or `EndsWith` doesn't cover your pattern — for example, when you need a single-character wildcard (`_`) or a case-sensitive comparison driven by a specific database collation.
+
+### `EF.Functions.Collate`
+
+Apply a specific collation to a comparison:
+
+```csharp
+List<Blog> blogs = await db.Blogs
+    .Where(b => EF.Functions.Collate(b.Title, "SQL_Latin1_General_CP1_CS_AS") == "My Blog")
+    .ToListAsync();
+```

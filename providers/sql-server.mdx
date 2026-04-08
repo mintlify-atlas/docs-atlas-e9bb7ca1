@@ -1,0 +1,178 @@
+---
+title: 'SQL Server'
+description: 'Configure EF Core to connect to SQL Server, Azure SQL, and Azure Synapse Analytics using the Microsoft.EntityFrameworkCore.SqlServer provider.'
+keywords: ['sql server', 'azure sql', 'entity framework core', 'usesqlserver', 'connection string', 'retry', 'hierarchyid', 'spatial']
+---
+
+The SQL Server provider connects EF Core to Microsoft SQL Server, Azure SQL Database, and Azure Synapse Analytics. It is maintained by Microsoft and ships as part of the EF Core repository.
+
+## Installation
+
+```bash
+dotnet add package Microsoft.EntityFrameworkCore.SqlServer
+```
+
+## Configuration
+
+Pass a connection string to `UseSqlServer()` when configuring your `DbContext`:
+
+```csharp
+protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    => optionsBuilder.UseSqlServer(
+        "Server=.;Database=MyApp;Trusted_Connection=True;TrustServerCertificate=True");
+```
+
+Or configure through dependency injection:
+
+```csharp
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+```
+
+## Connection string formats
+
+<CodeGroup>
+
+```text Windows Authentication
+Server=myserver;Database=MyApp;Trusted_Connection=True;TrustServerCertificate=True
+```
+
+```text SQL Server Authentication
+Server=myserver;Database=MyApp;User Id=myuser;Password=mypassword;TrustServerCertificate=True
+```
+
+```text Named instance
+Server=myserver\SQLEXPRESS;Database=MyApp;Trusted_Connection=True;TrustServerCertificate=True
+```
+
+```text Port
+Server=myserver,1433;Database=MyApp;User Id=myuser;Password=mypassword
+```
+
+</CodeGroup>
+
+<Note>
+`TrustServerCertificate=True` bypasses certificate validation. In production, configure a valid TLS certificate on the server instead.
+</Note>
+
+## Azure SQL Database
+
+For Azure SQL, use `UseAzureSql()` instead of `UseSqlServer()`. This configures EF Core with defaults tuned for Azure SQL, including automatic retry on transient failures:
+
+```csharp
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseAzureSql(builder.Configuration.GetConnectionString("AzureSql")));
+```
+
+A typical Azure SQL connection string looks like:
+
+```text
+Server=myserver.database.windows.net;Database=MyApp;User Id=myuser;Password=mypassword;
+```
+
+For managed identity or Azure AD authentication, create a `SqlConnection` configured with a token provider and pass it to `UseAzureSql()` via the `DbConnection` overload:
+
+```csharp
+var connection = new SqlConnection(connectionString);
+// Configure the connection with your token provider via SqlClientFactory or
+// Microsoft.Data.SqlClient's AccessToken property before passing it in.
+options.UseAzureSql(connection);
+```
+
+## Retry on failure
+
+Transient failures are common in cloud environments. Use `EnableRetryOnFailure()` to automatically retry failed operations using the built-in `SqlServerRetryingExecutionStrategy`:
+
+```csharp
+options.UseSqlServer(
+    connectionString,
+    sqlOptions => sqlOptions.EnableRetryOnFailure());
+```
+
+The default strategy retries up to **6 times** with a maximum delay of **30 seconds**. You can customize these values:
+
+```csharp
+options.UseSqlServer(
+    connectionString,
+    sqlOptions => sqlOptions.EnableRetryOnFailure(
+        maxRetryCount: 5,
+        maxRetryDelay: TimeSpan.FromSeconds(15),
+        errorNumbersToAdd: null));
+```
+
+<Tip>
+When using `EnableRetryOnFailure()`, all database operations within a single logical unit of work must be executed in a single `SaveChanges()` call or wrapped in an execution strategy. Mixing retried and non-retried code within the same transaction requires using `IExecutionStrategy.Execute()` explicitly.
+</Tip>
+
+## Compatibility level
+
+EF Core defaults to SQL Server compatibility level **150** (SQL Server 2019). To target an older version, set the compatibility level explicitly:
+
+```csharp
+options.UseSqlServer(
+    connectionString,
+    sqlOptions => sqlOptions.UseCompatibilityLevel(140)); // SQL Server 2017
+```
+
+## SQL Server-specific features
+
+### Memory-optimized tables
+
+Configure a table as memory-optimized using the `ToTable` builder:
+
+```csharp
+modelBuilder.Entity<Order>(entity =>
+{
+    entity.ToTable(t => t.IsMemoryOptimized());
+});
+```
+
+Memory-optimized tables reside in memory and are persisted to disk for durability. The retry strategy handles transient errors specific to In-Memory OLTP (error codes 41301, 41302, 41305, 41325, 41839).
+
+### HierarchyId
+
+SQL Server's `hierarchyid` type represents position in a tree hierarchy. Install the additional package and enable support:
+
+```bash
+dotnet add package Microsoft.EntityFrameworkCore.SqlServer.HierarchyId
+```
+
+```csharp
+options.UseSqlServer(connectionString, x => x.UseHierarchyId());
+```
+
+```csharp
+public class Employee
+{
+    public int Id { get; set; }
+    public HierarchyId? Position { get; set; }
+}
+```
+
+### Spatial data (NetTopologySuite)
+
+Spatial data types (`geometry`, `geography`) require the NetTopologySuite extension:
+
+```bash
+dotnet add package Microsoft.EntityFrameworkCore.SqlServer.NetTopologySuite
+```
+
+```csharp
+options.UseSqlServer(
+    connectionString,
+    x => x.UseNetTopologySuite());
+```
+
+```csharp
+using NetTopologySuite.Geometries;
+
+public class Store
+{
+    public int Id { get; set; }
+    public Point? Location { get; set; }
+}
+```
+
+## Supported SQL Server versions
+
+The SQL Server provider supports SQL Server 2012 and later, Azure SQL Database, and Azure Synapse Analytics. Use `UseCompatibilityLevel()` to target specific versions.

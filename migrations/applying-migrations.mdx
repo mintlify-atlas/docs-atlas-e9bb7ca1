@@ -1,0 +1,164 @@
+---
+title: 'Applying migrations'
+description: 'How to apply EF Core migrations using the CLI, at runtime in application code, via SQL scripts, and in CI/CD pipelines.'
+keywords: ['ef core', 'apply migrations', 'database update', 'MigrateAsync', 'idempotent script', 'CI/CD', 'dotnet ef database update']
+---
+
+EF Core gives you several ways to apply migrations, suited to different deployment scenarios. This page covers all of them.
+
+<Tabs>
+  <Tab title="CLI">
+    The `dotnet ef database update` command applies all pending migrations to the target database. It is the most common approach during development and in many deployment pipelines.
+
+    ```bash
+    dotnet ef database update
+    ```
+
+    This connects to the database configured in your `DbContext`, reads `__EFMigrationsHistory` to determine which migrations are pending, and executes the `Up` method of each one in order.
+
+    ### Targeting a specific migration
+
+    Pass a migration name to update to (or roll back to) a specific point in the migration history:
+
+    ```bash
+    dotnet ef database update AddBlogDescription
+    ```
+
+    EF Core applies all migrations up to and including `AddBlogDescription` if they are not yet applied, or rolls back all migrations after it if they are already applied.
+
+    ### Rolling back a migration
+
+    Rolling back is done by targeting the migration you want to end up at:
+
+    ```bash
+    dotnet ef database update PreviousMigrationName
+    ```
+
+    This runs the `Down` method of each migration between the current state and the target. To roll back all migrations and return to an empty schema, use the special identifier `0`:
+
+    ```bash
+    dotnet ef database update 0
+    ```
+
+    <Warning>
+    Rolling back a migration that has already been applied to a production database can result in data loss if the `Down` method drops columns or tables. Always test rollback scripts in a non-production environment first and back up the database before running them in production.
+    </Warning>
+
+    ### Specifying a connection string
+
+    Override the connection string from the command line without modifying your configuration:
+
+    ```bash
+    dotnet ef database update --connection "Server=prod-server;Database=MyDb;..."
+    ```
+  </Tab>
+  <Tab title="Runtime (C#)">
+    You can apply migrations programmatically at application startup using `Database.MigrateAsync()`. This approach is common in containerized environments or when you want the application itself to ensure the schema is up to date before serving requests.
+
+    ```csharp
+    // In Program.cs or your startup code
+    using (var scope = app.Services.CreateScope())
+    {
+        var db = scope.ServiceProvider.GetRequiredService<BloggingContext>();
+        await db.Database.MigrateAsync();
+    }
+    ```
+
+    `MigrateAsync` applies all pending migrations and creates the database if it does not exist. The synchronous equivalent is `db.Database.Migrate()`.
+
+    <Warning>
+    Running `MigrateAsync` at startup in a multi-instance deployment (e.g. multiple pods or app instances starting simultaneously) can cause race conditions. EF Core uses a database-level lock to serialize concurrent migration runs, but you should verify that your database provider supports this and test the behavior under load. For production, prefer deploying migrations as a separate step before scaling out application instances.
+    </Warning>
+
+    ### Checking for pending migrations
+
+    To detect whether a migration is needed without applying it—for example, to emit a warning or block startup—use `HasPendingModelChanges` from `IMigrator` or check the list of pending migrations:
+
+    ```csharp
+    var pendingMigrations = await db.Database.GetPendingMigrationsAsync();
+    if (pendingMigrations.Any())
+    {
+        logger.LogWarning("Database has {Count} pending migration(s).", pendingMigrations.Count());
+    }
+    ```
+  </Tab>
+  <Tab title="SQL script">
+    For environments where you cannot or should not run EF Core tooling directly—such as locked-down production databases or DBAs who apply scripts manually—you can generate a SQL script from your migrations.
+
+    ```bash
+    dotnet ef migrations script
+    ```
+
+    This generates a single SQL file containing all migration operations from the empty database to the latest migration.
+
+    ### Generating a partial script
+
+    Specify `from` and `to` migration names to generate a script for a specific range:
+
+    ```bash
+    dotnet ef migrations script AddBlogDescription AddOrdersTable
+    ```
+
+    ### Idempotent scripts
+
+    Add `--idempotent` to generate a script that checks `__EFMigrationsHistory` before applying each migration, so it can be run safely against databases at any migration level:
+
+    ```bash
+    dotnet ef migrations script --idempotent --output migrations.sql
+    ```
+
+    Each migration block in the output is wrapped in a conditional that skips execution if that migration is already recorded in the history table.
+
+    <Tip>
+    Idempotent scripts are recommended for production deployments, CI pipelines, and any scenario where you are unsure of the current migration state of the target database.
+    </Tip>
+  </Tab>
+</Tabs>
+
+## Applying migrations in CI/CD pipelines
+
+There are two common patterns for running migrations in a pipeline:
+
+### SQL script approach (recommended for production)
+
+Generate an idempotent script as a build artifact and apply it with your database client during deployment:
+
+```bash
+# In the build step
+dotnet ef migrations script --idempotent --output artifacts/migrations.sql
+
+# In the deploy step (SQL Server example)
+sqlcmd -S $DB_SERVER -d $DB_NAME -U $DB_USER -P $DB_PASSWORD -i artifacts/migrations.sql
+```
+
+This separates the migration tooling from the runtime environment and gives you the opportunity to review the SQL before applying it.
+
+### `dotnet ef database update` approach
+
+Run the update command directly in the pipeline as a deployment step:
+
+```bash
+dotnet ef database update --connection "$DB_CONNECTION_STRING"
+```
+
+<Warning>
+Store your production connection string as a pipeline secret, never as plain text in source control or pipeline configuration files.
+</Warning>
+
+### Migration bundle
+
+For self-contained deployments, you can produce a migration bundle—a standalone executable that applies migrations without requiring the .NET SDK or EF Core tooling at the deployment target:
+
+```bash
+dotnet ef migrations bundle --output migrate
+```
+
+Run the bundle in your pipeline:
+
+```bash
+./migrate --connection "$DB_CONNECTION_STRING"
+```
+
+<Note>
+Migration bundles are useful in environments where installing the `dotnet-ef` tool is not practical, such as Docker-based deployment jobs or minimal runtime images.
+</Note>

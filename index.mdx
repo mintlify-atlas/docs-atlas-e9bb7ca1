@@ -1,97 +1,112 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Entity Framework Core"
+description: "A modern object-database mapper for .NET. Query, track changes, and migrate schemas with LINQ and your favorite database."
 ---
 
-## Setting up
+Entity Framework Core (EF Core) is an open-source, cross-platform ORM for .NET. It lets you work with your database using .NET objects — no SQL required for most operations. EF Core supports SQL Server, SQLite, Azure Cosmos DB, PostgreSQL, MySQL, and many more databases through a provider model.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Build your first EF Core application in minutes
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Installation" icon="box" href="/installation">
+    Install EF Core and choose a database provider
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Data Modeling" icon="diagram-project" href="/modeling/entity-types">
+    Define entity types, relationships, keys, and value conversions
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Querying Data" icon="magnifying-glass" href="/querying/basic-queries">
+    Write LINQ queries that translate to efficient SQL
   </Card>
-</Columns>
+  <Card title="Saving Data" icon="floppy-disk" href="/saving/basic-save">
+    Insert, update, and delete records with change tracking
+  </Card>
+  <Card title="Migrations" icon="code-branch" href="/migrations/overview">
+    Evolve your database schema alongside your model
+  </Card>
+</CardGroup>
 
-## Create beautiful pages
+## Get started in three steps
 
-Everything you need to create world-class documentation.
+<Steps>
+  <Step title="Install the NuGet package">
+    Add EF Core and the provider for your target database to your project.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+    ```bash
+    dotnet add package Microsoft.EntityFrameworkCore.SqlServer
+    ```
+  </Step>
+  <Step title="Define your model">
+    Create a `DbContext` subclass with `DbSet` properties for each entity.
 
-## Need inspiration?
+    ```csharp
+    public class BloggingContext : DbContext
+    {
+        public DbSet<Blog> Blogs { get; set; }
+        public DbSet<Post> Posts { get; set; }
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+        protected override void OnConfiguring(DbContextOptionsBuilder options)
+            => options.UseSqlServer("Server=(localdb)\\mssqllocaldb;Database=Blogging");
+    }
+
+    public class Blog
+    {
+        public int BlogId { get; set; }
+        public string Url { get; set; }
+        public List<Post> Posts { get; set; } = new();
+    }
+
+    public class Post
+    {
+        public int PostId { get; set; }
+        public string Title { get; set; }
+        public string Content { get; set; }
+        public int BlogId { get; set; }
+        public Blog Blog { get; set; }
+    }
+    ```
+  </Step>
+  <Step title="Create the database and query data">
+    Apply migrations to create the schema, then start querying.
+
+    ```csharp
+    using var db = new BloggingContext();
+
+    // Query all blogs ordered by URL
+    var blogs = db.Blogs
+        .OrderBy(b => b.Url)
+        .ToList();
+
+    // Add a new blog
+    db.Blogs.Add(new Blog { Url = "https://devblogs.microsoft.com/dotnet" });
+    db.SaveChanges();
+    ```
+  </Step>
+</Steps>
+
+## Why EF Core?
+
+<CardGroup cols={2}>
+  <Card title="LINQ queries" icon="filter">
+    Write strongly-typed queries in C# that are translated to optimized SQL at runtime.
+  </Card>
+  <Card title="Change tracking" icon="eye">
+    EF Core automatically detects changes to your entities and generates the right SQL to persist them.
+  </Card>
+  <Card title="Schema migrations" icon="arrows-rotate">
+    Keep your database schema in sync with your model using versioned, incremental migrations.
+  </Card>
+  <Card title="Multiple providers" icon="database">
+    Use the same code against SQL Server, SQLite, PostgreSQL, Azure Cosmos DB, and more.
+  </Card>
+  <Card title="Scaffolding" icon="wand-magic-sparkles">
+    Reverse-engineer an existing database into a ready-to-use EF Core model with a single command.
+  </Card>
+  <Card title="Lazy and eager loading" icon="layer-group">
+    Control when related data is loaded — eagerly with Include, explicitly, or lazily via proxies.
+  </Card>
+</CardGroup>
+
+<Note>
+  EF Core is part of the [.NET Foundation](https://dotnetfoundation.org/) and is licensed under the MIT License. It is maintained by Microsoft and the open-source community.
+</Note>

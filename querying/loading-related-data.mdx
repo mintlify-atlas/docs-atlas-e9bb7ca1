@@ -1,0 +1,208 @@
+---
+title: 'Loading related data'
+description: 'How to load related entities in EF Core using eager loading with Include and ThenInclude, explicit loading, lazy loading, and split queries.'
+keywords: ['ef core', 'include', 'theninclude', 'eager loading', 'lazy loading', 'explicit loading', 'split query', 'related data']
+---
+
+EF Core provides three patterns for loading related entities. Each has different performance characteristics and is suited to different scenarios.
+
+<Tabs>
+  <Tab title="Eager loading">
+    Related entities are loaded as part of the initial query using `Include` and `ThenInclude`. A single round trip to the database retrieves both the root entities and their related data.
+  </Tab>
+  <Tab title="Explicit loading">
+    Related entities are loaded on demand by calling `LoadAsync` on a navigation entry after the root entity has already been retrieved.
+  </Tab>
+  <Tab title="Lazy loading">
+    Related entities are loaded automatically the first time a navigation property is accessed. Requires proxy configuration and carries a risk of generating many small queries (the N+1 problem).
+  </Tab>
+</Tabs>
+
+## Eager loading with `Include` and `ThenInclude`
+
+Call `Include` on a query to specify a navigation property to load alongside the root entity. EF Core generates a `JOIN` (or a separate query when using split queries) to retrieve the related data.
+
+```csharp
+List<Blog> blogs = await db.Blogs
+    .Include(b => b.Posts)
+    .ToListAsync();
+```
+
+### Chaining includes
+
+Call `Include` multiple times to load several independent navigation properties:
+
+```csharp
+List<Blog> blogs = await db.Blogs
+    .Include(b => b.Posts)
+    .Include(b => b.Owner)
+    .ToListAsync();
+```
+
+### `ThenInclude` for multi-level navigation
+
+Use `ThenInclude` after an `Include` to load a navigation property on the already-included type.
+
+```csharp
+List<Blog> blogs = await db.Blogs
+    .Include(b => b.Posts)
+        .ThenInclude(p => p.Comments)
+    .ToListAsync();
+```
+
+You can chain `ThenInclude` as many levels deep as needed:
+
+```csharp
+List<Blog> blogs = await db.Blogs
+    .Include(b => b.Posts)
+        .ThenInclude(p => p.Comments)
+            .ThenInclude(c => c.Author)
+    .ToListAsync();
+```
+
+### Filtered includes
+
+You can filter, sort, or page a collection navigation directly inside the `Include` lambda using `Where`, `OrderBy`, `OrderByDescending`, `ThenBy`, `ThenByDescending`, `Skip`, or `Take`.
+
+```csharp
+List<Blog> blogs = await db.Blogs
+    .Include(b => b.Posts.Where(p => p.IsPublished))
+    .ToListAsync();
+
+List<Blog> blogs = await db.Blogs
+    .Include(b => b.Posts
+        .OrderByDescending(p => p.PublishedAt)
+        .Take(5))
+    .ToListAsync();
+```
+
+<Note>
+Filtered includes only support `Where`, `OrderBy`, `OrderByDescending`, `ThenBy`, `ThenByDescending`, `Skip`, and `Take`. Other operators are not supported inside an include expression.
+</Note>
+
+## Explicit loading
+
+With explicit loading, you retrieve the root entity first, then load related data separately when you need it. Use `db.Entry(entity)` to access navigation entries.
+
+```csharp
+Blog blog = await db.Blogs.FindAsync(blogId)
+    ?? throw new InvalidOperationException("Blog not found.");
+
+// Load a collection navigation.
+await db.Entry(blog)
+    .Collection(b => b.Posts)
+    .LoadAsync();
+
+// Load a reference navigation.
+await db.Entry(blog)
+    .Reference(b => b.Owner)
+    .LoadAsync();
+```
+
+Explicit loading is useful when you don't know at query time whether the related data will be needed, or when you want to apply additional filtering before loading:
+
+```csharp
+await db.Entry(blog)
+    .Collection(b => b.Posts)
+    .Query()
+    .Where(p => p.IsPublished)
+    .LoadAsync();
+```
+
+## Lazy loading
+
+Lazy loading automatically retrieves a navigation property the first time it is accessed. This requires the `Microsoft.EntityFrameworkCore.Proxies` package and virtual navigation properties.
+
+### Setup
+
+```bash
+dotnet add package Microsoft.EntityFrameworkCore.Proxies
+```
+
+Enable proxies in `OnConfiguring`:
+
+```csharp
+protected override void OnConfiguring(DbContextOptionsBuilder options)
+    => options
+        .UseSqlServer(connectionString)
+        .UseLazyLoadingProxies();
+```
+
+Mark all navigation properties as `virtual`:
+
+```csharp
+public class Blog
+{
+    public int Id { get; set; }
+    public string Title { get; set; } = "";
+    public virtual ICollection<Post> Posts { get; set; } = [];
+}
+```
+
+After setup, navigation properties load automatically on first access:
+
+```csharp
+Blog blog = await db.Blogs.FindAsync(blogId)!;
+
+// Posts are fetched from the database here, on first access.
+foreach (Post post in blog.Posts)
+{
+    Console.WriteLine(post.Title);
+}
+```
+
+<Warning>
+Lazy loading inside a loop causes an additional database query for every iteration — this is the N+1 problem. Use eager loading with `Include` or explicit loading when you know you will need related data for a collection of entities.
+</Warning>
+
+## `AsNoTracking` with related data
+
+`AsNoTracking` works with `Include` and `ThenInclude`. The related entities are loaded but not tracked by the change tracker.
+
+```csharp
+List<Blog> blogs = await db.Blogs
+    .AsNoTracking()
+    .Include(b => b.Posts)
+    .ToListAsync();
+```
+
+<Tip>
+Lazy loading requires entities to be tracked, since it uses the context attached to the proxy. Using `AsNoTracking` with lazy loading proxies will result in navigation properties never being loaded.
+</Tip>
+
+## Split queries vs. single queries
+
+When a query uses `Include` to load one or more collection navigations, EF Core by default generates a single SQL query with `JOIN`s. This can produce a large Cartesian product when multiple collections are included. Split queries address this by using a separate SQL query for each collection.
+
+<Tabs>
+  <Tab title="Single query (default)">
+    ```csharp
+    List<Blog> blogs = await db.Blogs
+        .AsSingleQuery()
+        .Include(b => b.Posts)
+        .Include(b => b.Tags)
+        .ToListAsync();
+    ```
+
+    One SQL query with `LEFT JOIN` for each included collection. Consistent results in the face of concurrent updates, but may transfer duplicate data when multiple collections are included.
+  </Tab>
+  <Tab title="Split query">
+    ```csharp
+    List<Blog> blogs = await db.Blogs
+        .AsSplitQuery()
+        .Include(b => b.Posts)
+        .Include(b => b.Tags)
+        .ToListAsync();
+    ```
+
+    One SQL query per included collection. Avoids Cartesian explosion and can be significantly faster when multiple large collections are included. Results may be inconsistent if concurrent updates occur between the separate queries.
+  </Tab>
+</Tabs>
+
+You can change the default for all queries in `OnConfiguring`:
+
+```csharp
+protected override void OnConfiguring(DbContextOptionsBuilder options)
+    => options
+        .UseSqlServer(connectionString, o => o.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery));
+```

@@ -1,0 +1,127 @@
+---
+title: 'SQLite'
+description: 'Configure EF Core to connect to SQLite databases using the Microsoft.EntityFrameworkCore.Sqlite provider. Supports file-based and in-memory databases.'
+keywords: ['sqlite', 'entity framework core', 'usesqlite', 'connection string', 'in-memory', 'microsoft.data.sqlite', 'spatial', 'nts']
+---
+
+The SQLite provider connects EF Core to SQLite databases. SQLite is a lightweight, serverless, file-based database engine. It is well-suited for local development, mobile applications, desktop tools, and tests that need a real relational database without external infrastructure.
+
+The SQLite EF Core provider is built on top of [Microsoft.Data.Sqlite](https://learn.microsoft.com/dotnet/standard/data/sqlite/), a lightweight ADO.NET provider for SQLite maintained in the same repository.
+
+## Installation
+
+```bash
+dotnet add package Microsoft.EntityFrameworkCore.Sqlite
+```
+
+<Note>
+`Microsoft.EntityFrameworkCore.Sqlite` bundles the SQLite native binary. If you need to supply a different native binary (for example, on an unusual platform or when using a custom SQLite build), install `Microsoft.EntityFrameworkCore.Sqlite.Core` instead and initialize the native library manually with `SQLitePCL.Batteries_V2.Init()`.
+</Note>
+
+## Configuration
+
+Pass a connection string to `UseSqlite()`:
+
+```csharp
+protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    => optionsBuilder.UseSqlite("Data Source=myapp.db");
+```
+
+Or configure through dependency injection:
+
+```csharp
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection")));
+```
+
+## Connection string formats
+
+<CodeGroup>
+
+```text File-based database
+Data Source=myapp.db
+```
+
+```text Absolute path
+Data Source=/var/data/myapp.db
+```
+
+```text In-memory database
+Data Source=:memory:
+```
+
+```text Named shared in-memory database
+Data Source=testdb;Mode=Memory;Cache=Shared
+```
+
+</CodeGroup>
+
+## In-memory SQLite
+
+Using `Data Source=:memory:` opens a private in-memory database that exists only for the lifetime of the connection. To share an in-memory database across multiple connections (for example, across multiple `DbContext` instances in a test), use a named shared cache connection:
+
+```csharp
+var connection = new SqliteConnection("Data Source=testdb;Mode=Memory;Cache=Shared");
+connection.Open(); // Keep the connection open to preserve the database
+
+services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlite(connection));
+```
+
+Closing the last connection to a named shared in-memory database destroys it.
+
+<Tip>
+For most test scenarios, consider the [In-Memory provider](/providers/in-memory) for pure unit tests or SQLite in-memory with a shared connection for tests that require relational behavior such as constraints and foreign keys.
+</Tip>
+
+## Spatial data (NetTopologySuite)
+
+SQLite supports spatial queries via the SpatiaLite extension. Install the NTS integration package and enable it:
+
+```bash
+dotnet add package Microsoft.EntityFrameworkCore.Sqlite.NetTopologySuite
+```
+
+```csharp
+options.UseSqlite(
+    connectionString,
+    x => x.UseNetTopologySuite());
+```
+
+SpatiaLite must be installed and loadable on the host system. On Linux, this typically means installing the `libspatialite` package.
+
+## SQLite limitations
+
+SQLite does not support the full SQL Server feature set. Some EF Core features are unavailable or behave differently:
+
+| Feature | SQLite behavior |
+|---|---|
+| `ALTER TABLE` | SQLite has limited `ALTER TABLE` support. Migrations that add columns with constraints, drop columns, or change column types require rebuilding the table. EF Core handles this automatically using a table-rebuild strategy. |
+| Transactions | Supported, but SQLite only allows one writer at a time. |
+| Decimal precision | SQLite stores decimals as floating-point; precision and scale are not enforced at the engine level. |
+| `DateTimeOffset` | Stored as text; time zone offset information is preserved but not natively queryable. |
+| Sequences | Not supported. |
+| Schemas | Not supported. SQLite has a single schema per database file. |
+| Stored procedures | Not supported. |
+
+<Note>
+When migrations encounter schema changes that SQLite cannot perform with a simple `ALTER TABLE`, EF Core automatically uses a table-rebuild approach: it creates a new table, copies the data, drops the old table, and renames the new one. This is transparent but may be slow for large tables.
+</Note>
+
+## Microsoft.Data.Sqlite
+
+The EF Core SQLite provider depends on `Microsoft.Data.Sqlite`, which implements the standard ADO.NET abstractions (`SqliteConnection`, `SqliteCommand`, `SqliteDataReader`, etc.). You can use `Microsoft.Data.Sqlite` independently for raw SQL access without EF Core:
+
+```csharp
+using var connection = new SqliteConnection("Data Source=Blogs.db");
+connection.Open();
+
+using var command = connection.CreateCommand();
+command.CommandText = "SELECT Url FROM Blogs";
+
+using var reader = command.ExecuteReader();
+while (reader.Read())
+{
+    var url = reader.GetString(0);
+}
+```

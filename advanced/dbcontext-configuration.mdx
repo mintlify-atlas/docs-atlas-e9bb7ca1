@@ -1,0 +1,262 @@
+---
+title: 'DbContext configuration'
+description: 'Configure DbContext using OnConfiguring or constructor injection, register with DI, use context pooling and factories, and set up logging and connection resiliency.'
+keywords: ['dbcontext', 'configuration', 'dependency injection', 'AddDbContext', 'AddDbContextPool', 'AddDbContextFactory', 'connection resiliency', 'logging']
+---
+
+A `DbContext` can be configured in two ways: by overriding `OnConfiguring()` directly on the context class, or by passing `DbContextOptions` through constructor injection. In most applications using ASP.NET Core, constructor injection is the recommended approach.
+
+## Configuration approaches
+
+<Tabs>
+  <Tab title="OnConfiguring override">
+    Override `OnConfiguring()` on your context class to configure the connection and other options. This approach is self-contained and requires no external setup.
+
+    ```csharp
+    public class AppDbContext : DbContext
+    {
+        public DbSet<Product> Products { get; set; }
+
+        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+        {
+            optionsBuilder.UseSqlServer(
+                "Server=localhost;Database=MyApp;Trusted_Connection=True;");
+        }
+    }
+    ```
+
+    <Note>
+      If options are passed in via the constructor, `OnConfiguring()` will still run and its configuration is applied in addition to the externally provided options. Use `optionsBuilder.IsConfigured` to skip configuration when options have already been set externally.
+    </Note>
+
+    ```csharp
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        if (!optionsBuilder.IsConfigured)
+        {
+            optionsBuilder.UseSqlServer("...");
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Constructor injection">
+    Accept `DbContextOptions<TContext>` in the constructor and pass it to the base class. This is the standard pattern when using dependency injection.
+
+    ```csharp
+    public class AppDbContext : DbContext
+    {
+        public AppDbContext(DbContextOptions<AppDbContext> options)
+            : base(options)
+        {
+        }
+
+        public DbSet<Product> Products { get; set; }
+    }
+    ```
+
+    Options are provided externally, typically through `AddDbContext` in your DI setup:
+
+    ```csharp
+    builder.Services.AddDbContext<AppDbContext>(options =>
+        options.UseSqlServer(
+            builder.Configuration.GetConnectionString("DefaultConnection")));
+    ```
+  </Tab>
+</Tabs>
+
+## Registering with dependency injection
+
+Use `AddDbContext<TContext>` to register the context with the ASP.NET Core service container. The context is registered as a **Scoped** service by default, meaning one instance is created per HTTP request.
+
+```csharp
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("DefaultConnection")));
+```
+
+You can override the lifetime using the `contextLifetime` parameter:
+
+```csharp
+builder.Services.AddDbContext<AppDbContext>(
+    options => options.UseSqlServer("..."),
+    contextLifetime: ServiceLifetime.Scoped,
+    optionsLifetime: ServiceLifetime.Scoped);
+```
+
+<Note>
+  EF Core does not support multiple parallel operations on the same `DbContext` instance. Always `await` async calls immediately, or use separate context instances for parallel work.
+</Note>
+
+## DbContext lifetime in ASP.NET Core
+
+In ASP.NET Core, `AddDbContext` registers the context with **Scoped** lifetime by default. This means:
+
+- A new context instance is created at the start of each HTTP request.
+- The instance is shared within that request scope.
+- The instance is disposed at the end of the request.
+
+Avoid registering a context as Singleton unless you fully understand the implications—a single instance shared across all requests will lead to concurrency issues and stale change tracker state.
+
+## AddDbContextFactory and IDbContextFactory\<T\>
+
+For scenarios where the DI scope is not aligned with the context lifetime—such as Blazor Server, background services, or multi-threaded code—use `AddDbContextFactory` to register an `IDbContextFactory<TContext>`.
+
+```csharp
+builder.Services.AddDbContextFactory<AppDbContext>(options =>
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("DefaultConnection")));
+```
+
+The factory is registered as a **Singleton** by default. Inject `IDbContextFactory<AppDbContext>` and call `CreateDbContext()` or `CreateDbContextAsync()` to create short-lived context instances. You are responsible for disposing each instance.
+
+```csharp
+public class ProductService
+{
+    private readonly IDbContextFactory<AppDbContext> _contextFactory;
+
+    public ProductService(IDbContextFactory<AppDbContext> contextFactory)
+    {
+        _contextFactory = contextFactory;
+    }
+
+    public async Task<List<Product>> GetProductsAsync()
+    {
+        await using var context = await _contextFactory.CreateDbContextAsync();
+        return await context.Products.ToListAsync();
+    }
+}
+```
+
+<Note>
+  `IDbContextFactory<T>` also registers the context type itself as a Scoped service, so you can still inject it directly when working within a standard DI scope.
+</Note>
+
+## AddDbContextPool
+
+`AddDbContextPool` enables DbContext pooling, which reuses context instances instead of creating and disposing them on every request. This reduces allocation overhead in high-throughput scenarios.
+
+```csharp
+builder.Services.AddDbContextPool<AppDbContext>(options =>
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("DefaultConnection")));
+```
+
+The default pool size is 1024 instances. You can override this:
+
+```csharp
+builder.Services.AddDbContextPool<AppDbContext>(
+    options => options.UseSqlServer("..."),
+    poolSize: 128);
+```
+
+**Limitations of DbContext pooling:**
+
+- `OnConfiguring()` is not called when pooling is enabled. Configuration must be supplied externally.
+- Context configuration cannot change between uses.
+- Scoped services injected into the context are only resolved once from the initial scope.
+- Custom state added to the context (e.g., fields set in the constructor) may persist across requests if not reset.
+
+<Note>
+  Only use `AddDbContextPool` after performance profiling shows a measurable benefit. For most applications, the gain is negligible.
+</Note>
+
+## Logging
+
+### Using ILoggerFactory
+
+When using `AddDbContext` or `AddDbContextPool`, EF Core automatically uses the `ILoggerFactory` from the application's service provider. No additional setup is needed.
+
+For contexts created outside of DI, call `UseLoggerFactory()`:
+
+```csharp
+optionsBuilder.UseLoggerFactory(loggerFactory);
+```
+
+### Simple logging with LogTo
+
+For quick diagnostics, use `LogTo()` to write log messages to any `Action<string>`:
+
+```csharp
+optionsBuilder.LogTo(Console.WriteLine);
+```
+
+You can control the minimum log level:
+
+```csharp
+optionsBuilder.LogTo(Console.WriteLine, LogLevel.Information);
+```
+
+### Sensitive data logging
+
+By default, EF Core omits parameter values and entity data from log messages to prevent accidental exposure of sensitive information. Enable sensitive data logging only in development environments:
+
+```csharp
+optionsBuilder.EnableSensitiveDataLogging();
+```
+
+<Warning>
+  `EnableSensitiveDataLogging()` will include entity property values and SQL parameter values in log output. Never enable this in production.
+</Warning>
+
+### Detailed errors
+
+Enable detailed error messages to get richer context when a data error occurs during query result processing:
+
+```csharp
+optionsBuilder.EnableDetailedErrors();
+```
+
+## Connection resiliency
+
+For transient failure handling with SQL Server or Azure SQL, enable retry on failure using the provider-specific extension method:
+
+```csharp
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("DefaultConnection"),
+        sqlOptions => sqlOptions.EnableRetryOnFailure()));
+```
+
+You can customize the number of retries and delay:
+
+```csharp
+sqlOptions.EnableRetryOnFailure(
+    maxRetryCount: 5,
+    maxRetryDelay: TimeSpan.FromSeconds(30),
+    errorNumbersToAdd: null);
+```
+
+<Note>
+  `EnableRetryOnFailure()` is available on the SQL Server provider. Other providers expose equivalent methods. Check your provider's documentation for the correct API.
+</Note>
+
+## Advanced options
+
+<AccordionGroup>
+  <Accordion title="UseQueryTrackingBehavior">
+    Set the default query tracking behavior for all queries run against the context:
+
+    ```csharp
+    optionsBuilder.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
+    ```
+
+    This sets the default for all queries on the context. You can override it per-query with `.AsTracking()` or `.AsNoTracking()`.
+  </Accordion>
+
+  <Accordion title="ConfigureWarnings">
+    Control how EF Core handles specific warning events:
+
+    ```csharp
+    optionsBuilder.ConfigureWarnings(warnings =>
+        warnings.Ignore(CoreEventId.DetachedLazyLoadingWarning));
+    ```
+  </Accordion>
+
+  <Accordion title="UseModel">
+    Supply a pre-built model to skip `OnModelCreating`. The model must be finalized with `ModelBuilder.FinalizeModel()` before being passed in:
+
+    ```csharp
+    optionsBuilder.UseModel(compiledModel);
+    ```
+  </Accordion>
+</AccordionGroup>

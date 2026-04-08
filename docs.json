@@ -1,122 +1,102 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "mint",
-  "name": "Mint Starter Kit",
+  "name": "Entity Framework Core",
+  "theme": "maple",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#04a4ec",
+    "light": "#bcbc04"
   },
-  "favicon": "/favicon.svg",
+  "favicon": "https://media.brand.dev/1cc7d407-f23a-4b9b-b989-9f91593a9123.png",
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/dotnet/efcore"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/dotnet/efcore"
+    }
+  },
   "navigation": {
     "tabs": [
       {
-        "tab": "Guides",
+        "tab": "Documentation",
         "groups": [
           {
-            "group": "Getting started",
+            "group": "Get Started",
             "pages": [
-              "index",
+              "introduction",
               "quickstart",
-              "development"
+              "installation"
             ]
           },
           {
-            "group": "Customization",
+            "group": "Data Modeling",
             "pages": [
-              "essentials/settings",
-              "essentials/navigation"
+              "modeling/entity-types",
+              "modeling/relationships",
+              "modeling/keys-and-indexes",
+              "modeling/value-conversions"
             ]
           },
           {
-            "group": "Writing content",
+            "group": "Querying Data",
             "pages": [
-              "essentials/markdown",
-              "essentials/code",
-              "essentials/images",
-              "essentials/reusable-snippets"
+              "querying/basic-queries",
+              "querying/filtering-sorting",
+              "querying/loading-related-data",
+              "querying/raw-sql"
             ]
           },
           {
-            "group": "AI tools",
+            "group": "Saving Data",
             "pages": [
-              "ai-tools/cursor",
-              "ai-tools/claude-code",
-              "ai-tools/windsurf"
+              "saving/basic-save",
+              "saving/change-tracking",
+              "saving/transactions-and-concurrency"
+            ]
+          },
+          {
+            "group": "Migrations",
+            "pages": [
+              "migrations/overview",
+              "migrations/managing-migrations",
+              "migrations/applying-migrations"
+            ]
+          },
+          {
+            "group": "Advanced Topics",
+            "pages": [
+              "advanced/dbcontext-configuration",
+              "advanced/performance",
+              "advanced/testing"
             ]
           }
         ]
       },
       {
-        "tab": "API reference",
+        "tab": "Providers & Tools",
         "groups": [
           {
-            "group": "API documentation",
+            "group": "Database Providers",
             "pages": [
-              "api-reference/introduction"
+              "providers/overview",
+              "providers/sql-server",
+              "providers/sqlite",
+              "providers/cosmos",
+              "providers/in-memory"
             ]
           },
           {
-            "group": "Endpoint examples",
+            "group": "CLI Tools",
             "pages": [
-              "api-reference/endpoint/get",
-              "api-reference/endpoint/create",
-              "api-reference/endpoint/delete",
-              "api-reference/endpoint/webhook"
+              "tools/dotnet-ef",
+              "tools/scaffolding"
             ]
           }
         ]
       }
-    ],
-    "global": {
-      "anchors": [
-        {
-          "anchor": "Documentation",
-          "href": "https://mintlify.com/docs",
-          "icon": "book-open-cover"
-        },
-        {
-          "anchor": "Blog",
-          "href": "https://mintlify.com/blog",
-          "icon": "newspaper"
-        }
-      ]
-    }
-  },
-  "logo": {
-    "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg"
-  },
-  "navbar": {
-    "links": [
-      {
-        "label": "Support",
-        "href": "mailto:hi@mintlify.com"
-      }
-    ],
-    "primary": {
-      "type": "button",
-      "label": "Dashboard",
-      "href": "https://dashboard.mintlify.com"
-    }
-  },
-  "contextual": {
-    "options": [
-     "copy",
-     "view",
-     "chatgpt",
-     "claude",
-     "perplexity",
-     "mcp",
-     "cursor",
-     "vscode"
-   ]
-  },
-  "footer": {
-    "socials": {
-      "x": "https://x.com/mintlify",
-      "github": "https://github.com/mintlify",
-      "linkedin": "https://linkedin.com/company/mintlify"
-    }
+    ]
   }
 }
